@@ -79,7 +79,7 @@ That only works if our changes rarely touch the same lines as upstream's.
 
 ## Feature plan (status)
 - [x] **Setup**: clone, upstream remote, CLAUDE.md, build, weekly upstream sync.
-- [x] **Phase 1** (built 2026-11-29; waiting on Nishant's testing)
+- [x] **Phase 1** (built and tested by Nishant 2026-11-29)
   - Name it Jarvis (what the user sees). Wake word "Hey Jarvis" (`wakeWordName` setting already exists).
   - Jarvis personality: calm, witty, a bit formal.
   - Two brains: Claude Code (Claude plan) and Codex (ChatGPT plan, through Pi) available together.
@@ -87,10 +87,10 @@ That only works if our changes rarely touch the same lines as upstream's.
     - Automatic fallback: if one fails or hits its usage limit, retry the request on the other.
     - Optional routing setting: quick asks on one brain, heavy jobs/agents/drawing on the other.
     - Show which brain answered.
-- [x] **Phase 2** (built 2026-11-29; waiting on Nishant's testing): personal notes ("remember my locker code is 4412" / "what's my locker code?"), stored locally;
+- [x] **Phase 2** (built and tested by Nishant 2026-11-29): personal notes ("remember my locker code is 4412" / "what's my locker code?"), stored locally;
   "add X to my tasks" → Apple Reminders; ready-made shortcuts (e.g. "study mode": close distractions, open apps, start music).
-- [x] **Phase 3** (built 2026-11-29; waiting on Nishant's testing; needs Calendars permission for the briefing): morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
+- [x] **Phase 3** (built and tested by Nishant 2026-11-29; needs Calendars permission for the briefing): morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
   (save work, mute, lock screen); follow-ups ("remind me about this in 2 hours" brings back what I was looking at);
   "what was I doing?" after a break; easier routines.
-- [x] **Phase 4** (built 2026-11-29; waiting on Nishant's testing): saved window layouts ("save this layout as coding" / "coding layout");
+- [x] **Phase 4** (built and tested by Nishant 2026-11-29): saved window layouts ("save this layout as coding" / "coding layout");
   WhatsApp messages ("WhatsApp Mom I'll be late"), **always showing the message before sending**.
