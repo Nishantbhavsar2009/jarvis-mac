@@ -153,7 +153,7 @@ def install(g):
 # All instant (no AI) and local. Each returns a reply, or None to let Atticus handle the words as usual.
 WAKE = re.compile(r"^(?:(?:hey|ok|okay)\s+)?jarvis\b[\s,.!:;-]*", re.I)
 POLITE = re.compile(r"^(?:please|can you|could you|would you)\s+|[\s,]*(?:please|thanks|thank you)?[.!?]*$", re.I)
-MY = r"(?:my|our)\s+"
+MY = r"(?:(?:my|our)\s+|(?=[\w-]+'s\s))"   # "my locker code", or someone's: "mom's number"
 NOTE_SET = re.compile(r"(?:remember|note|save|store|keep in mind)(?:\s+that)?\s+" + MY + r"(.+?)\s+(?:is|are|=)\s+(.+)", re.I)
 NOTE_GET = re.compile(r"(?:what(?:'s|\s+is|\s+are|'re|\s+was|\s+were)|tell me|remind me(?:\s+of)?|do you (?:know|remember))\s+" + MY + r"(.+?)\??", re.I)
 NOTE_FORGET = re.compile(r"(?:forget|delete|remove)\s+" + MY + r"(.+?)(?:\s+note)?", re.I)
@@ -588,6 +588,8 @@ def what_to_schedule(words):
 
 
 def phase3(t, live):
+    done = phase4(t, live)
+    if done is not None: return done
     # yes to a pending removal
     pending = _load(PENDING, {})
     if pending.get('id') and _now() - pending.get('t', 0) < 120 and YES_REMOVE.fullmatch(t):
@@ -679,6 +681,264 @@ def phase3(t, live):
             row = add_job({**thing, 'kind': kind, 'h': h, 'm': mi} if kind else {**thing, 'kind': 'once', 'at': next_at(h, mi)})
             A['fast'].cmds = []
             return f"Done. {job_label(row)}. Say “list my routines” to see them all."
+    return None
+
+
+# --- Phase 4: saved window layouts, WhatsApp with a preview before sending ---------------------------------
+LAYOUTS = 'jarvis-layouts.json'
+SAVE_LAYOUT = re.compile(r"(?:save|remember|store)\s+(?:this|these windows|my windows|the windows)\s+as\s+(?:my |the |a )?(.+?)\s+layout|"
+                         r"(?:save|remember|store)(?:\s+(?:this|the|my))?(?:\s+current)?(?:\s+window)?\s+layout\s+(?:as|called|named|for)\s+(?:my |the )?(.+?)(?:\s+layout)?", re.I)
+LOAD_LAYOUT = re.compile(r"(?:(?:load|restore|apply|use|open|switch to|set up|go to|bring up|put on)\s+)?(?:my |the )?(.+?)\s+layout(?:\s+please)?", re.I)
+LIST_LAYOUTS = re.compile(r"(?:list|show|what are)(?: me)?\s+(?:all )?(?:my |the )?(?:saved )?(?:window )?layouts|what layouts do i have", re.I)
+DELETE_LAYOUT = re.compile(r"(?:delete|remove|forget)\s+(?:my |the )?(.+?)\s+layout", re.I)
+YES = re.compile(r"(?:yes|yeah|yep)(?:[,.!]?\s+(?:please|do it|go ahead|remove it|delete it|send it))*|go ahead|do it", re.I)
+SEND = re.compile(r"(?:yes[,.]?\s+)?(?:send(?: it| that| the message)?(?: now)?|go ahead and send(?: it)?)", re.I)
+DONT_SEND = re.compile(r"(?:no|nope|don'?t send(?: it)?|cancel(?: it| that| the message)?|never mind)", re.I)
+WHATSAPP = [   # (name, message) in the order people say them
+    re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app(?:\s+message)?(?:\s+to)?\s+(.+?)(?:\s+saying|\s+that|:|,)\s+(.+)", re.I),
+    re.compile(r"(?:message|text|tell|send)\s+(.+?)\s+on\s+whats ?app(?:\s+saying|\s+that|:|,)?\s+(.+)", re.I),
+    re.compile(r"(?:message|text|tell)\s+(.+?)(?:\s+saying|\s+that|:|,)\s+(.+?)\s+on\s+whats ?app", re.I),
+]
+WHATSAPP_LOOSE = re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app(?:\s+message)?(?:\s+to)?\s+(.+)", re.I)   # "WhatsApp Mom I'll be late"
+
+LAYOUT_READ = """set out to ""
+tell application "System Events"
+repeat with p in (processes whose background only is false and visible is true)
+set n to name of p
+set b to ""
+try
+set b to bundle identifier of p
+end try
+try
+repeat with w in windows of p
+set mini to false
+try
+set mini to value of attribute "AXMinimized" of w
+end try
+set full to false
+try
+set full to value of attribute "AXFullScreen" of w
+end try
+if mini is false and full is false then
+set {x, y} to position of w
+set {ww, hh} to size of w
+set t to ""
+try
+set t to name of w as text
+end try
+set out to out & n & tab & b & tab & t & tab & x & tab & y & tab & ww & tab & hh & linefeed
+end if
+end repeat
+end try
+end repeat
+end tell
+return out"""
+
+LAYOUT_PLACE = """on run argv
+set procName to item 1 of argv
+set specs to items 2 thru -1 of argv
+set moved to 0
+tell application "System Events" to tell process procName
+set visible to true
+set ws to windows
+set used to {}
+repeat with s in specs
+set AppleScript's text item delimiters to tab
+set parts to text items of (s as text)
+set AppleScript's text item delimiters to ""
+set target to missing value
+repeat with i from 1 to count of ws
+if used does not contain i then
+set t to ""
+try
+set t to name of item i of ws as text
+end try
+if t is (item 1 of parts) then
+set target to i
+exit repeat
+end if
+end if
+end repeat
+if target is missing value then
+repeat with i from 1 to count of ws
+if used does not contain i then
+set target to i
+exit repeat
+end if
+end repeat
+end if
+if target is not missing value then
+set end of used to target
+set w to item target of ws
+try
+set position of w to {(item 2 of parts) as integer, (item 3 of parts) as integer}
+set size of w to {(item 4 of parts) as integer, (item 5 of parts) as integer}
+set moved to moved + 1
+end try
+end if
+end repeat
+end tell
+return moved
+end run"""
+
+
+def layouts():
+    return {_key(k): v for k, v in _load(LAYOUTS, {}).items() if isinstance(v, list)}
+
+
+def read_windows():
+    rows = []
+    for line in A['osa'](LAYOUT_READ, timeout=30).splitlines():
+        parts = line.split('\t')
+        if len(parts) != 7: continue
+        app, bid, title, *box = parts
+        try: x, y, w, h = (int(float(v)) for v in box)
+        except ValueError: continue
+        if app in ('Atticus', 'Jarvis') or w < 150 or h < 100: continue   # Jarvis's own box, palettes and tiny panels stay out
+        rows.append({'app': app, 'bundle': bid if bid != 'missing value' else '', 'title': '' if title == 'missing value' else title,
+                     'x': x, 'y': y, 'w': w, 'h': h})
+    return rows
+
+
+def apply_layout(windows):
+    apps, placed, missing = {}, 0, []
+    for row in windows: apps.setdefault(row['app'], []).append(row)
+    for app, rows in apps.items():
+        bid = rows[0].get('bundle')
+        running = A['osa'](f'tell application "System Events" to (exists process "{A["osa_quote"](app)}")', timeout=5) == 'true'
+        if not running:
+            subprocess.run(['/usr/bin/open', '-g'] + (['-b', bid] if bid else ['-a', app]), capture_output=True, timeout=20)
+            for _ in range(16):   # up to 8 s for its first window
+                if A['osa'](f'tell application "System Events" to count windows of process "{A["osa_quote"](app)}"', timeout=5) not in ('', '0'): break
+                time.sleep(.5)
+        specs = [f"{r['title']}\t{r['x']}\t{r['y']}\t{r['w']}\t{r['h']}" for r in rows]
+        out = A['osa'](LAYOUT_PLACE, app, *specs, timeout=30)
+        n = int(out) if out.isdigit() else 0
+        placed += n
+        if n < len(rows): missing.append(app)
+    return placed, missing
+
+
+def contact_phone(name):
+    """[(display name, phone)] for a spoken name: a Jarvis note first ("mom's number"), then Contacts."""
+    key = _key(name)
+    for suffix in ("'s whatsapp", "'s whatsapp number", "'s number", "'s phone", "'s phone number", "'s mobile", "'s cell"):
+        found = find_note(key + suffix) if notes() else None
+        if found: return [(name, notes()[found])]
+    people = []
+    for query in dict.fromkeys([name, RELATION.get(key, name)]):   # "Mom" may be a card named Mom, or your own card's Mother
+        try: data = json.loads(A['contacts'](query))
+        except (ValueError, TypeError, KeyError): return None   # Contacts unavailable
+        for person in data.get('matches', []):
+            phones = [p for p in person.get('phones', []) if re.sub(r'\D', '', p)]
+            if phones and (person.get('name') or name, phones[0]) not in people: people.append((person.get('name') or name, phones[0]))
+        if people: break
+    return people
+
+
+MESSAGE_WORDS = set("i i'll i'm im i've i'd we we're we'll you you're will be am is are was on at the to in running late coming "
+                    "home here there can can't cant don't dont please just so ok okay yes no hi hey hello love call me my".split())
+RELATION = {'mom': 'mother', 'mum': 'mother', 'mommy': 'mother', 'mummy': 'mother', 'mama': 'mother', 'ma': 'mother',
+            'dad': 'father', 'daddy': 'father', 'papa': 'father', 'pa': 'father', 'bro': 'brother', 'sis': 'sister',
+            'grandma': 'grandmother', 'grandpa': 'grandfather', 'nana': 'grandmother', 'hubby': 'husband', 'wifey': 'wife'}
+
+
+def whatsapp_split(t):
+    for pattern in WHATSAPP:
+        m = pattern.fullmatch(t)
+        if m: return [(m[1], m[2])]
+    m = WHATSAPP_LOOSE.fullmatch(t)
+    if not m: return []
+    words = m[1].split()
+    return [(' '.join(words[:n]), ' '.join(words[n:])) for n in (3, 2, 1)   # longest name first
+            if len(words) > n and not any(w.lower().strip(',.!?') in MESSAGE_WORDS for w in words[1:n])]
+
+
+def phase4(t, live):
+    pending = _load(PENDING, {})
+    fresh = _now() - pending.get('t', 0) < 180
+
+    # --- WhatsApp: confirm or drop the message on screen
+    if pending.get('kind') == 'whatsapp' and fresh:
+        if SEND.fullmatch(t):
+            if live: return None
+            _save(PENDING, {})
+            front_app = A['front']()[0]
+            if front_app != 'WhatsApp':
+                return 'WhatsApp isn\'t in front anymore, so I didn\'t send anything. Check the message there and press Return yourself.'
+            A['osa']('tell application "System Events" to tell process "WhatsApp" to key code 36', timeout=5)   # Return
+            A['fast'].cmds = []
+            return f"Sent to {pending['to']}: “{pending['text']}”."
+        if DONT_SEND.fullmatch(t):
+            _save(PENDING, {}); A['fast'].cmds = []
+            return 'Not sent. The text is still typed in WhatsApp; delete it there if you like.'
+
+    # --- layouts: confirm a deletion
+    if pending.get('kind') == 'layout' and fresh and YES.fullmatch(t):
+        if live: return None
+        _save(PENDING, {})
+        saved = _load(LAYOUTS, {})
+        name = next((k for k in saved if _key(k) == pending['name']), None)
+        if not name: return 'That layout is already gone.'
+        saved.pop(name); _save(LAYOUTS, saved); A['fast'].cmds = []
+        return f"Deleted the {pending['name']} layout."
+
+    m = SAVE_LAYOUT.fullmatch(t)
+    if m:
+        if live: return None
+        name = _key(m[1] or m[2])
+        name = re.sub(r"\s+layout$", '', name)
+        if not name: return None
+        windows = read_windows()
+        if not windows: return 'I couldn\'t see any windows. Jarvis may need Accessibility access in System Settings → Privacy & Security.'
+        saved = _load(LAYOUTS, {}); saved[name] = windows; _save(LAYOUTS, saved); A['fast'].cmds = []
+        apps = list(dict.fromkeys(w['app'] for w in windows))
+        return f"Saved the {name} layout: {len(windows)} window{'s' if len(windows) != 1 else ''} in {', '.join(apps)}. Say “{name} layout” to bring it back."
+
+    if LIST_LAYOUTS.fullmatch(t):
+        A['fast'].cmds = []
+        saved = layouts()
+        if not saved: return 'You have no saved layouts. Arrange your windows, then say “save this layout as coding”.'
+        return 'Your layouts: ' + ', '.join(sorted(saved)) + '.'
+
+    m = DELETE_LAYOUT.fullmatch(t)
+    if m and _key(m[1]) in layouts():
+        if live: return None
+        _save(PENDING, {'kind': 'layout', 'name': _key(m[1]), 't': _now()}); A['fast'].cmds = []
+        return f"Delete the {_key(m[1])} layout? Say “yes” to confirm."
+
+    m = LOAD_LAYOUT.fullmatch(t)
+    if m and _key(m[1]) in layouts():
+        if live: return None
+        name = _key(m[1])
+        placed, missing = apply_layout(layouts()[name])
+        A['fast'].cmds = []
+        tail = f" I couldn't place every window of {', '.join(missing)}; open more of its windows and ask again." if missing else ''
+        return f"{name[0].upper() + name[1:]} layout ready: placed {placed} window{'s' if placed != 1 else ''}.{tail}"
+
+    # --- WhatsApp: type the message into the chat, never send it yet
+    if re.search(r"whats ?app", t, re.I):
+        options = whatsapp_split(t)
+        if not options: return None
+        if live: return None
+        for name, text in options:
+            text = text.strip().strip('"“”').strip()
+            if not text: continue
+            people = contact_phone(name)
+            if people is None:
+                return 'I couldn\'t open Contacts. Allow Jarvis to use Contacts in System Settings → Privacy & Security, or say “remember Mom\'s number is …”.'
+            if len(people) > 1:
+                return f"Which {name}? " + '; '.join(f"{n} ({p})" for n, p in people[:4]) + '. Say the full name.'
+            if people:
+                who, phone = people[0]
+                digits = re.sub(r'\D', '', phone)
+                url = 'whatsapp://send?' + __import__('urllib.parse').parse.urlencode({'phone': digits, 'text': text})
+                if subprocess.run(['/usr/bin/open', url], capture_output=True, timeout=20).returncode:
+                    return 'I couldn\'t open WhatsApp. Is it installed and signed in?'
+                _save(PENDING, {'kind': 'whatsapp', 'to': who, 'text': text, 't': _now()}); A['fast'].cmds = []
+                return (f"Here's the message for {who} ({phone}): “{text}”. It's typed into WhatsApp but not sent. "
+                        f"Say “send it” to send, or “cancel”.")
+        return f"I couldn't find a phone number for {options[-1][0] if len(options) > 1 else options[0][0]}. Say “remember Mom's number is …” or add it in Contacts."
     return None
 
 __all__ = ['install']

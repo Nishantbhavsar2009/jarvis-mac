@@ -38,6 +38,12 @@ That only works if our changes rarely touch the same lines as upstream's.
   Reminders due today), a mode, or a follow-up (reopens the captured URL/document/app). "I'm leaving" captures the
   screen to `jarvis-activity.json`, ⌘S in the front app (not browsers/chat), then pauses music, mutes, locks.
   Removing a job needs a spoken "yes, remove it" (pending in `jarvis-pending.json`). Atticus's own AI routines are untouched.
+- Phase 4 (`phase4()` in jarvis.py, checked first inside `phase3()`): layouts in `~/.config/atticus/jarvis-layouts.json`
+  (System Events reads/sets window position+size; needs Jarvis's Accessibility permission; closed apps are opened with
+  `open -g` first; windows matched by title, then order). WhatsApp: `whatsapp://send?phone=&text=` types the message
+  into the chat WITHOUT sending; only a spoken "send it" within 3 minutes, with WhatsApp in front, presses Return.
+  Numbers come from notes ("mom's number") first, then Atticus's `contacts()` (Mom→mother etc. via your own card).
+  Deleting a layout needs a spoken "yes".
 - Name: Swift `loadPage()` and the menu's `title()` swap "Atticus"→"Jarvis" in what's shown; `say()` does it for Python text.
   Internal names (bundle id, `Atticus.app`, `~/.config/atticus`) stay Atticus on purpose.
 - Other `JARVIS:` edits: build.sh copies jarvis.py; Atticus.swift `Prefs.defaults` (wake word "Jarvis", jarvis* defaults);
@@ -86,5 +92,5 @@ That only works if our changes rarely touch the same lines as upstream's.
 - [x] **Phase 3** (built 2026-11-29; waiting on Nishant's testing; needs Calendars permission for the briefing): morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
   (save work, mute, lock screen); follow-ups ("remind me about this in 2 hours" brings back what I was looking at);
   "what was I doing?" after a break; easier routines.
-- [ ] **Phase 4**: saved window layouts ("save this layout as coding" / "coding layout");
+- [x] **Phase 4** (built 2026-11-29; waiting on Nishant's testing): saved window layouts ("save this layout as coding" / "coding layout");
   WhatsApp messages ("WhatsApp Mom I'll be late"), **always showing the message before sending**.

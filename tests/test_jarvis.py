@@ -129,6 +129,9 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual(f('remember that my wifi password is Blue Cat 7'), 'Noted. Your wifi password is Blue Cat 7.')
         self.assertIn('locker code: 4412', f('list my notes'))
         self.assertEqual(oct(os.stat(Path(self.root.name) / 'jarvis-notes.json').st_mode & 0o777), '0o600')
+        self.assertEqual(f("remember mom's birthday is June 3"), "Noted. Your mom's birthday is June 3.")
+        self.assertEqual(f("what's mom's birthday"), "Your mom's birthday is June 3.")
+        self.assertIsNone(jarvis.personal('remember the meeting'))
         self.assertEqual(f('forget my locker code'), 'Forgotten: your locker code.')
         self.assertNotIn('locker', f('show my notes'))
 
@@ -184,6 +187,7 @@ class JarvisTests(unittest.TestCase):
                   patch.object(self.a, 'calendar_backend', return_value={'events': [{'title': 'Lab', 'start': '2026-11-30T14:00:00+00:00', 'allDay': False}]}),
                   patch.object(jarvis.subprocess, 'Popen'), patch.object(jarvis.subprocess, 'run')):
             p.start(); self.addCleanup(p.stop)
+        jarvis.subprocess.run.return_value.returncode = 0
         return now, osa_calls
 
     def test_time_words(self):
@@ -265,6 +269,73 @@ class JarvisTests(unittest.TestCase):
             self.assertIsNone(jarvis.fire(row['id'], now + 60))        # already ran today
             self.assertIsNone(jarvis.fire(row['id'], now + 6 * 3600))  # same day, still once
         self.assertEqual(deliver.call_count, 1)
+
+    # --- Phase 4 -------------------------------------------------------------------------
+    WINDOWS = ('Code\tcom.microsoft.VSCode\tjarvis.py\t0\t25\t960\t1050\n'
+               'Terminal\tcom.apple.Terminal\tzsh\t960\t25\t960\t520\n'
+               'Atticus\tcom.atticus.app\t\t100\t100\t460\t360\n'
+               'Arc\tcompany.thebrowser.Browser\tmissing value\t960\t545\t960\t530\n'
+               'Spotify\tcom.spotify.client\tSpotify\t5\t5\t40\t40\n')
+
+    def test_layouts_save_list_load_and_confirmed_delete(self):
+        self.phase3_env()
+        placed = []
+        def osa(script, *args, timeout=60):
+            if 'bundle identifier of p' in script: return self.WINDOWS
+            if 'exists process' in script: return 'false' if 'Arc' in script else 'true'
+            if 'count windows' in script: return '1'
+            if script.startswith('on run argv'): placed.append(args); return str(len(args) - 1)
+            return ''
+        with patch.object(self.a, 'osa', side_effect=osa):
+            reply = self.a.fast('Jarvis, save this layout as coding')
+            self.assertEqual(reply, 'Saved the coding layout: 3 windows in Code, Terminal, Arc. Say “coding layout” to bring it back.')
+            self.assertEqual(self.a.fast('save these windows as my writing layout')[:30], 'Saved the writing layout: 3 wi')
+            self.assertEqual(self.a.fast('list my layouts'), 'Your layouts: coding, writing.')
+            self.assertEqual(self.a.fast('coding layout'), 'Coding layout ready: placed 3 windows.')
+            self.assertIn(['/usr/bin/open', '-g', '-b', 'company.thebrowser.Browser'], [c.args[0] for c in jarvis.subprocess.run.call_args_list])  # Arc was closed: opened first
+            self.assertEqual(placed[0], ('Code', 'jarvis.py\t0\t25\t960\t1050'))
+            self.assertEqual(self.a.fast('delete the writing layout'), 'Delete the writing layout? Say “yes” to confirm.')
+            self.assertEqual(self.a.fast('list my layouts'), 'Your layouts: coding, writing.')   # nothing deleted yet
+            self.assertEqual(self.a.fast('yes'), 'Deleted the writing layout.')
+            self.assertIsNone(jarvis.personal('the cartesian layout'))   # not saved: Atticus answers
+
+    def contacts(self, people):
+        def lookup(query):
+            hits = [p for p in people if query.lower() in p['name'].lower()]
+            return json.dumps({'matches': hits})
+        return patch.object(self.a, 'contacts', side_effect=lookup)
+
+    def test_whatsapp_types_the_message_and_waits_for_send_it(self):
+        now, osa_calls = self.phase3_env(front=('WhatsApp', 'Mother'))
+        with self.contacts([{'name': 'Mother', 'phones': ['+1 (555) 010-2233']}]):
+            reply = self.a.fast("WhatsApp Mom I'll be late")
+        self.assertEqual(reply, "Here's the message for Mother (+1 (555) 010-2233): “I'll be late”. It's typed into WhatsApp but not sent. Say “send it” to send, or “cancel”.")
+        url = jarvis.subprocess.run.call_args.args[0][1]
+        self.assertEqual(url, 'whatsapp://send?phone=15550102233&text=I%27ll+be+late')
+        self.assertFalse(any('key code 36' in s for s, _ in osa_calls))          # nothing sent yet
+        self.assertEqual(self.a.fast('send it'), "Sent to Mother: “I'll be late”.")
+        self.assertTrue(any('key code 36' in s for s, _ in osa_calls))
+        self.assertIsNone(jarvis.personal('send it'))                              # one message, one send
+
+    def test_whatsapp_other_phrasings_cancel_and_safety(self):
+        now, osa_calls = self.phase3_env(front=('Arc', 'x'))
+        people = [{'name': 'Priya Shah', 'phones': ['+91 98765 43210']}, {'name': 'Priya Rao', 'phones': ['+91 90000 00000']}]
+        with self.contacts(people):
+            self.assertTrue(self.a.fast('message Priya Shah on WhatsApp saying see you at 6').startswith("Here's the message for Priya Shah (+91 98765 43210): “see you at 6”"))
+            self.assertEqual(self.a.fast('send it'), "WhatsApp isn't in front anymore, so I didn't send anything. Check the message there and press Return yourself.")
+            self.assertTrue(self.a.fast('WhatsApp Priya hi').startswith('Which Priya? Priya Shah'))
+            self.assertIn("couldn't find a phone number for Bob", self.a.fast('WhatsApp Bob: hello'))
+            self.a.fast('tell Priya Rao that I am home on whatsapp')
+            self.assertEqual(self.a.fast('cancel'), 'Not sent. The text is still typed in WhatsApp; delete it there if you like.')
+        self.assertFalse(any('key code 36' in s for s, _ in osa_calls))
+        self.assertEqual(jarvis.whatsapp_split('whatsapp mom i am late')[-1], ('mom', 'i am late'))
+        self.assertNotIn(('mom i', 'am late'), jarvis.whatsapp_split('whatsapp mom i am late'))
+
+    def test_whatsapp_number_from_a_note(self):
+        self.phase3_env(front=('WhatsApp', 'x'))
+        self.a.fast("remember mom's number is +44 7700 900123")
+        with patch.object(self.a, 'contacts', side_effect=AssertionError('notes come first')):
+            self.assertIn('(+44 7700 900123)', self.a.fast('WhatsApp mom saying on my way'))
 
 
 if __name__ == '__main__':
