@@ -24,10 +24,12 @@ FALLBACK_WHY = {'plan_limit', 'rate_limited', 'billing', 'unavailable', 'signed_
                 'timed_out', 'stopped', 'model_missing', 'outdated', 'server_rejected'}
 SWITCH = re.compile(r"(?:(?:hey|ok|okay)\s+)?(?:jarvis\W*\s*)?(?:please\s+)?(?:use|switch to|change to|go to|talk to|swap to)\s+"
                     r"(?:the\s+)?(codex|chat\s?gpt|gpt|open\s?ai|claude|anthropic)(?:\s+(?:brain|model|instead|now|please))*\W*", re.I)
+ROUTE_MODE = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:always use (?:the\s+)?(codex|chat\s?gpt|claude|anthropic)(?:\s+(?:for everything|brain))?|"
+                        r"(?:choose|pick|decide)(?: the brain)?(?: for yourself| yourself| automatically)|(?:use |turn on |switch to )?(?:automatic|auto) (?:routing|brain|mode for brains))\W*", re.I)
 WHICH = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:which|what)\s+(?:brain|model|ai)\s+(?:are\s+you\s+using|is\s+(?:on|active|this))\W*", re.I)
 
 A = {}            # atticus.py's globals (the live dict after install, so test patches show through)
-_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0}
+_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0, 'reason': ''}
 
 
 def other(brain):
@@ -39,11 +41,16 @@ def main_brain():
     return c if c in BRAINS else 'claude'
 
 
-def turn_brain(route=None):
-    """The brain for this ask: routing first (when on), else the main brain from Settings."""
-    routing = A['pref']('jarvisRouting', 'off')
+def turn_brain(route=None, task=''):
+    """The brain for this ask. Automatic (default): jarvis/routing.py decides locally; else the user's fixed rule."""
+    routing = A['pref']('jarvisRouting', 'auto')
+    _turn['reason'] = ''
     if A['pref']('client', 'claude') not in BRAINS or A['server']():   # Devin or a custom server: Atticus as is
         return None
+    if routing == 'auto':
+        from . import routing as auto
+        brain, _turn['reason'] = auto.choose(route, task, main_brain())
+        return brain
     if routing in ('quick-codex', 'quick-claude') and route:
         quick = 'pi' if routing == 'quick-codex' else 'claude'
         # Teach-me/drawing and anything heavy (agents included) go to the other brain; only Claude can draw or start agents.
@@ -76,7 +83,7 @@ def install(g):
     def ask_route(task):
         route = original_route(task)
         _turn['route'] = route
-        _turn['brain'] = turn_brain(route)   # decided before Atticus picks a model and warms a worker
+        _turn['brain'] = turn_brain(route, task)   # decided before Atticus picks a model and warms a worker
         return route
 
     def run(task, p=None, shots=(), **kw):
@@ -104,17 +111,22 @@ def install(g):
         started = time.time()
         fallback = bool(A['pref']('jarvisFallback', True))
         _turn['hold_setup'], _turn['setup'] = fallback, False
+        from . import routing as auto
         try:
             result = original_run(task, p, shots, **kw)
         finally:
             _turn['hold_setup'] = False
         r = g['run']   # Atticus keeps per-attempt state on its run function's attributes
         why = getattr(r, 'why', '') or ''
+        auto.record(brain, getattr(r, 'ok', False), why, time.time() - started)
         failed = not getattr(r, 'ok', False) and not isinstance(getattr(r, 'handoff', None), dict) and why in FALLBACK_WHY
         acted = list(getattr(r, 'ran', []) or [])
         if fallback and failed and (acted or safety.stopped_since(started)):
             # The first brain already ran commands: retrying elsewhere could do them twice (a second message, a second purchase).
             if acted: original_say('▸', f'{BRAINS[brain]} stopped partway, after acting. Not retrying on {BRAINS[other(brain)]}, to avoid doing anything twice')
+            fallback = False
+        if fallback and failed and auto.resting(other(brain)) > 0:   # the other brain is resting too: don't spend time on a sure failure
+            original_say('▸', f'{BRAINS[other(brain)]} is resting after recent failures, so I didn\'t retry there')
             fallback = False
         if fallback and failed:
             first, second = BRAINS[brain], BRAINS[other(brain)]
@@ -123,11 +135,14 @@ def install(g):
             ran, observed = list(getattr(r, 'ran', []) or []), list(getattr(r, 'observed', []) or [])
             retry = task + f'\nThe {first} brain failed ({why}); continue the same request.' + g['continuation_context'](ran, observed)
             _turn['brain'] = other(brain)
+            second_started = time.time()
             result = original_run(retry, None, shots, **kw)
+            auto.record(other(brain), getattr(r, 'ok', False), getattr(r, 'why', '') or '', time.time() - second_started)
             r.ran = ran + list(getattr(r, 'ran', []) or [])
             note = f'{second} · {first} {reason}' if getattr(r, 'ok', False) else f'{first} and {second} both unavailable'
         else:
-            note = BRAINS[_turn['brain']]
+            note = BRAINS[_turn['brain']] + (f" · {_turn['reason']}" if _turn.get('reason') else '')
+        if getattr(r, 'ok', False): auto.remember_answer(_turn['brain'])   # follow-ups stay with this brain (context carries over either way)
         if _turn['setup'] and not getattr(r, 'ok', False):
             original_say('!', 'setup')   # both brains failed (or no fallback): Setup can help now
         original_say('⌬', note)
@@ -139,12 +154,30 @@ def install(g):
         mine = personal(t)
         if mine is not None:
             return mine
+        m = ROUTE_MODE.fullmatch(t)
+        if m:
+            if os.environ.get('ATTICUS_LIVE') == '1': return None
+            g['fast'].cmds = []; g['fast'].shortcut = g['fast'].failed = None
+            from . import undo
+            undo.record('changed how I choose a brain', 'pref', {'key': 'jarvisRouting', 'previous': A['pref']('jarvisRouting', 'auto')})
+            if m[1]:   # "always use Codex"
+                brain = 'claude' if m[1].lower() in ('claude', 'anthropic') else 'pi'
+                for key, value in (('jarvisRouting', 'off'), ('client', brain)):
+                    print(f'⚙ {key} {value}', flush=True); A['save_pref'](key, value)
+                return f'Very well. I\'ll use {BRAINS[brain]} for everything' + (', and the other only if it fails.' if A['pref']('jarvisFallback', True) else '.')
+            print('⚙ jarvisRouting auto', flush=True); A['save_pref']('jarvisRouting', 'auto')
+            return f'Very well. I\'ll choose the brain for each ask myself, preferring {BRAINS[main_brain()]}.'
         m = SWITCH.fullmatch(t)
         if m or WHICH.fullmatch(t):
             if os.environ.get('ATTICUS_LIVE') == '1': return None   # mid-speech: the words may still change
             g['fast'].cmds = []; g['fast'].shortcut = g['fast'].failed = None
             if not m:
-                return f'{BRAINS[main_brain()]} is my main brain at the moment' + (', with the other standing by.' if A['pref']('jarvisFallback', True) else '.')
+                from . import routing as auto
+                mode = A['pref']('jarvisRouting', 'auto')
+                said = (f"I choose automatically for each ask, preferring {BRAINS[main_brain()]}; instant commands use no AI at all." if mode == 'auto' else
+                        f'{BRAINS[main_brain()]} is my main brain at the moment' + (', with the other standing by.' if A['pref']('jarvisFallback', True) else '.'))
+                rest = auto.status_line()
+                return said + (f' {rest[0].upper() + rest[1:]}.' if rest else '')
             brain = 'claude' if m[1].lower() in ('claude', 'anthropic') else 'pi'
             from . import undo
             undo.record(f'switched my main brain to {BRAINS[brain]}', 'brain', {'previous': main_brain()})
@@ -156,8 +189,9 @@ def install(g):
     fast.__wrapped__ = original_fast   # modes run their steps through Atticus's own instant commands
 
     g.update(client=client, ask_route=ask_route, run=run, fast=fast, say=say)
-    from . import safety
-    safety.install(g)
+    from . import safety, voice
+    voice.install(g)    # dictation cleanup stays local unless jarvisAIDictation is on
+    safety.install(g)   # privacy and hard rules wrap everything else
     if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
         safety.stop_local(); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
@@ -299,6 +333,11 @@ def personal(text):
     live = os.environ.get('ATTICUS_LIVE') == '1'   # mid-speech: the words may still change, so never act yet
     from . import safety
     done = safety.handle(t, live)
+    if done is not None: return done
+    from . import voice
+    try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
+    except Exception: pass
+    done = voice.handle(t, live)
     if done is not None: return done
 
     m = NOTE_SET.fullmatch(t)

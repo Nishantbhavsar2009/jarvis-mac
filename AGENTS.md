@@ -34,10 +34,15 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     routines, layouts, WhatsApp). New phases add modules instead of growing this file.
   - `jarvis/safety.py` (Phase 5): stop everything, privacy mode, hard rules, secret redaction, volume/mute/dark mode.
   - `jarvis/undo.py` (Phase 5): local history of Jarvis's own actions (`~/.config/atticus/jarvis-history.json`) and how to reverse them.
+  - `jarvis/routing.py` (Phase 6): automatic brain choice, per-brain health/cooldowns (`jarvis-brains.json`), continuity.
+  - `jarvis/voice.py` (Phase 6): speech vocabulary (`jarvis-vocabulary.json`, read by Swift `JarvisSafety.vocabulary()` into
+    Atticus's speech `hints`), "learn the word …", local-only dictation cleanup unless `jarvisAIDictation`.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
-- Brains: Atticus `client` setting = main brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
-  Settings `jarvisFallback` (default on), `jarvisRouting`. The box shows the answering brain from a `⌬ <text>` line.
+- Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
+  `jarvisRouting`: `auto` (default; local rules in routing.py, no AI classifier), `off` (always the preferred brain),
+  `quick-codex`/`quick-claude`. `jarvisFallback` (default on). The box shows the brain (+ reason) from a `⌬ <text>` line.
+  Cooldowns are Jarvis's own retry times; never claim provider quota numbers or reset times. Details: docs/jarvis-phase6.md.
   Fallback never runs after the first brain already ran commands (no duplicate actions) or after "stop everything".
 - Phase 2: notes index `jarvis-notes.json` (keys only) + values in the Keychain (service "Jarvis Notes"; old plaintext
   migrates once); note values are redacted from Atticus's history/logs/chats (`safety.redact`). Tasks → Apple Reminders
@@ -54,9 +59,12 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   them after (`jarvis-privacy-saved.json`); Python blocks every cloud AI request, screen capture, agents, routine runs and
   AI dictation cleanup; menu bar icon becomes an eye-slash. Hard rule: send/buy/delete always ask, even with Safe mode off.
 - Removing schedules/layouts needs a spoken confirmation (`jarvis-pending.json`).
+- Phase 6 Swift: `JarvisSafety.pickVoice()` sets the `voice` pref to the best installed British male voice (matched by base
+  name; only while the voice is unset or Jarvis's earlier pick, `jarvisVoicePick`); one hook line adds the vocabulary to `hints`.
+- Speech benchmark: `scripts/jarvis-speech-bench.py` (never downloads; measures engines that are installed).
 - Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
 - Upstream edits (all marked): atticus.py hook; build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
-  `apply()` hook and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
+  `apply()` hook, the `hints` vocabulary line and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
   (`data-jarvis` keeps Atticus's voice-settings reader off it) and the Privacy mode row.
 
 ## Codebase map
@@ -85,9 +93,10 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 ## Roadmap (status)
 - [x] Setup · [x] Phase 1 brains/name/wake word · [x] Phase 2 notes/tasks/modes · [x] Phase 3 briefing/leaving/follow-ups/routines
   · [x] Phase 4 layouts/WhatsApp (all tested by Nishant 2026-11-29)
-- [x] **Phase 5: Safety and reliability** (built 2026-11-29): emergency stop, privacy mode, undo, WhatsApp re-check,
+- [x] **Phase 5: Safety and reliability** (built 2026-11-29; waiting on Nishant's testing): emergency stop, privacy mode, undo, WhatsApp re-check,
   no duplicate fallback, unsaved-work protection, Keychain notes, hard send/buy/delete rule, safer upstream sync.
-- [ ] Phase 6: Automatic intelligence routing and voice optimization.
+- [x] **Phase 6: Automatic intelligence routing and voice optimization** (built 2026-11-29; waiting on Nishant's testing).
+  Next voice step needs his OK: Apple Enhanced/Premium voice download; optional whisper.cpp benchmark.
 - [ ] Phase 7: System diagnostics and battery intelligence.
 - [ ] Phase 8: Universal quick capture, voice scratchpad and personal knowledge.
 - [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.

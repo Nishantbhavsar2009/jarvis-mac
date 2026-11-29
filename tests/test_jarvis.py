@@ -117,7 +117,7 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(self.a.PREFS).read_text())['client'], 'claude')
         reply, lines = self.output(self.a.fast, 'switch to codex please')
         self.assertIn('Codex is now my main brain', reply); self.assertIn('⚙ client pi', lines)
-        self.assertIn('Codex is my main brain', self.a.fast('which brain are you using?'))
+        self.assertIn('preferring Codex', self.a.fast('which brain are you using?'))
 
     def test_other_asks_still_reach_atticus_fast_path(self):
         self.assertIsNone(self.a.fast('use the claude app to write a poem about the sea'))
@@ -497,6 +497,126 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual(reply, 'Study mode on. Left Pages open: it has unsaved changes. Closed WhatsApp.')
         self.assertEqual([c.args[0] for c in steps.call_args_list], ['close WhatsApp'])
         self.assertEqual(self.a.fast('undo'), "Reopened WhatsApp. Anything that wasn't saved in them before can't be brought back.")
+
+    # --- Phase 6 -------------------------------------------------------------------------
+    def test_auto_routing_capabilities_preference_and_continuity(self):
+        from jarvis import routing
+        self.prefs({'client': 'pi'})   # preferred: Codex; routing defaults to automatic
+        self.assertEqual(routing.choose('easy', 'open spotify', 'pi'), ('pi', ''))
+        self.assertEqual(routing.choose('show', 'teach me how to turn on night shift', 'pi'), ('claude', 'needs Claude'))
+        self.assertEqual(routing.choose('work', 'find me three usb-c hubs under $30 and compare them', 'pi')[0], 'claude')   # agents are Claude-only
+        self.assertEqual(routing.choose('work', 'draw a diagram of the water cycle', 'pi')[0], 'claude')
+        self.assertEqual(routing.choose('work', 'what does this error mean', 'pi'), ('pi', ''))
+        routing.remember_answer('claude')
+        self.assertEqual(routing.choose('work', 'and what about the second one?', 'pi'), ('claude', 'same conversation'))
+        with patch.object(routing.time, 'time', return_value=time.time() + 700):
+            self.assertEqual(routing.choose('work', 'new topic', 'pi'), ('pi', ''))   # an old conversation doesn't pin the brain
+
+    def test_faster_brain_takes_quick_asks_only_when_clearly_faster(self):
+        from jarvis import routing
+        for _ in range(3): routing.record('pi', True, secs=6.0); routing.record('claude', True, secs=2.0)
+        self.assertEqual(routing.choose('easy', "what's the capital of peru", 'pi'), ('claude', 'faster for quick asks'))
+        self.assertEqual(routing.choose('work', 'explain this paragraph', 'pi'), ('pi', ''))   # real work stays on the preference
+
+    def test_cooldowns_after_limits_and_repeated_failures(self):
+        from jarvis import routing
+        now = time.time()
+        routing.record('pi', False, 'plan_limit', now=now)
+        self.assertAlmostEqual(routing.resting('pi', now), 1800, delta=1)
+        self.assertEqual(routing.choose('easy', 'hi', 'pi', now=now + 60), ('claude', ''))   # Codex is resting
+        routing.record('pi', False, 'plan_limit', now=now + 1900)
+        self.assertAlmostEqual(routing.resting('pi', now + 1900), 3600, delta=1)              # repeated limits back off
+        self.assertIn('Codex hit its usage limit, so I\'m resting it and will try it again after', routing.status_line(now + 1900))
+        routing.record('pi', True, secs=3, now=now + 9000)
+        self.assertEqual(routing.resting('pi', now + 9000), 0)                                # one success clears it
+        for _ in range(2): routing.record('claude', False, 'unavailable', now=now)
+        self.assertEqual(routing.resting('claude', now), 0)                                   # two blips are not a pattern
+        routing.record('claude', False, 'unavailable', now=now)
+        self.assertAlmostEqual(routing.resting('claude', now), 600, delta=1)
+        routing.record('claude', False, 'cancelled', now=now)                                 # the user's own cancel never counts
+        self.assertEqual(routing.health()['claude']['streak'], 3)
+
+    def test_auto_route_runs_on_the_chosen_brain_and_labels_why(self):
+        self.prefs({'client': 'pi'})
+        self.a.ask_route('teach me how to turn on night shift')
+        (reply, _, _), lines = self.output(self.a.run, 'teach me how to turn on night shift')
+        self.assertEqual(self.calls, ['claude'])
+        self.assertIn('⌬ Claude · needs Claude', lines)
+
+    def test_fallback_records_health_skips_a_resting_brain_and_keeps_context(self):
+        from jarvis import routing
+        self.works = {'claude'}
+        seen = []
+        original = self.a.run
+        _, lines = self.output(self.a.run, 'Context: Front app: Notes.\nEarlier:\nQ: who wrote Hamlet\nA: Shakespeare\nwhen was he born?')
+        self.assertEqual(self.calls, ['pi', 'claude'])
+        self.assertGreater(routing.resting('pi'), 0)              # Codex's limit starts a cooldown
+        self.assertEqual(routing.health()['claude']['ok'], 1)
+        # the same conversation goes to Claude next, without trying the resting brain first
+        jarvis._turn['brain'] = None; self.calls = []
+        self.a.ask_route('when did he die?')
+        self.output(self.a.run, 'when did he die?')
+        self.assertEqual(self.calls, ['claude'])
+        # with Claude failing too and Codex resting, there is no pointless retry
+        self.works = set(); jarvis._turn['brain'] = None; self.calls = []
+        with patch.object(routing, 'choose', return_value=('claude', '')):
+            self.a.ask_route('x')
+            _, lines = self.output(self.a.run, 'x')
+        self.assertEqual(self.calls, ['claude'])
+        self.assertIn('▸ Codex is resting after recent failures, so I didn\'t retry there', lines)
+
+    def test_context_travels_with_the_fallback(self):
+        self.works = {'claude'}; tasks = []
+        def fake_run(task, p=None, shots=(), **kw):
+            r = self.a.run; brain = self.a.client(); tasks.append((brain, task)); self.calls.append(brain)
+            r.ran, r.observed, r.handoff, r.ok, r.why = [], [], None, brain in self.works, '' if brain in self.works else 'plan_limit'
+            return 'answer', 0, []
+        for k in ('run', 'fast', 'say', 'client', 'ask_route'): setattr(self.a, k, self.original[k])
+        self.a.run = fake_run; jarvis.install(vars(self.a))
+        prompt = 'Earlier:\nQ: who wrote Hamlet\nA: Shakespeare\nwhen was he born?'
+        self.output(self.a.run, prompt)
+        self.assertEqual([b for b, _ in tasks], ['pi', 'claude'])
+        self.assertIn('Q: who wrote Hamlet', tasks[1][1]); self.assertIn('when was he born?', tasks[1][1])
+
+    def test_routing_voice_commands_and_status(self):
+        f = self.a.fast
+        reply, lines = self.output(f, 'Jarvis, always use Codex')
+        self.assertEqual(reply, "Very well. I'll use Codex for everything, and the other only if it fails.")
+        self.assertEqual(lines, ['⚙ jarvisRouting off', '⚙ client pi'])
+        reply, lines = self.output(f, 'decide for yourself')
+        self.assertEqual(lines, ['⚙ jarvisRouting auto'])
+        self.assertIn('I choose automatically for each ask, preferring Codex', f('which brain are you using?'))
+        self.assertEqual(self.output(f, 'undo')[1], ['⚙ jarvisRouting off'])
+
+    def test_vocabulary_has_names_but_never_note_values(self):
+        self.phase3_env()
+        f = self.a.fast
+        f('remember my locker code is 4412')
+        self.assertEqual(f('learn the word Kubernetes'), 'Learned “Kubernetes”. I\'ll listen for it from your next request.')
+        self.assertEqual(f('add Saisha to your vocabulary'), 'Learned “Saisha”. I\'ll listen for it from your next request.')
+        words = json.loads((Path(self.root.name) / 'jarvis-vocabulary.json').read_text())
+        for w in ('Jarvis', 'Codex', 'Kubernetes', 'Saisha', 'study', 'locker code'): self.assertIn(w, words)
+        self.assertNotIn('4412', json.dumps(words))
+        self.assertIn('Kubernetes', f('what words do you know?'))
+        self.assertEqual(f('forget the word Kubernetes'), 'I\'ve forgotten the word “Kubernetes”.')
+        self.assertIsNone(jarvis.voice.handle('remember my bike code is 1', False))   # notes stay notes
+
+    def test_dictation_stays_local_unless_asked(self):
+        calls, prefs = [], {}
+        g = {'dictate_cleanup': lambda text: calls.append(text) or 'AI version', 'pref': lambda k, d: prefs.get(k, d),
+             'dictate_fallback': self.a.dictate_fallback, 'dictate_chunks': self.a.dictate_chunks}
+        jarvis.voice.install(g)
+        text = 'um so I think we should uh meet at five'
+        self.assertEqual(g['dictate_cleanup'](text), self.original_dictate(text))
+        self.assertEqual(calls, [])                                   # nothing went to an AI
+        prefs['jarvisAIDictation'] = True
+        self.assertEqual(g['dictate_cleanup'](text), 'AI version')    # only when the user turns it on
+
+    def test_instant_commands_never_reach_a_brain(self):
+        self.phase3_env()
+        for words in ('remember my gym code is 9', "what's my gym code", 'set volume to 30', 'privacy mode status', 'what is 16 times 5'):
+            self.assertIsNotNone(self.a.fast(words), words)
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == '__main__':

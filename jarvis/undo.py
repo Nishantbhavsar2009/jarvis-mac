@@ -87,6 +87,9 @@ def undo(row):
     elif kind == 'brain':
         print(f"⚙ client {d['previous']}", flush=True); j.A['save_pref']('client', d['previous'])
         said = f"Back to {j.BRAINS.get(d['previous'], d['previous'])} as my main brain."
+    elif kind == 'pref':
+        print(f"⚙ {d['key']} {d['previous']}", flush=True); j.A['save_pref'](d['key'], d['previous'])
+        said = 'Put that setting back.'
     elif kind == 'volume':
         from . import safety
         safety.set_volume(d['volume'], d['muted']); said = f"Volume is back to {d['volume']}%" + (' and muted.' if d['muted'] else '.')

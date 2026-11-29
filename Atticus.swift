@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "off", "jarvisPrivacy": false /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -3476,6 +3476,7 @@ final class App: NSObject, WKScriptMessageHandler {
         var seen = Set<String>()
         var all = DictationData.words
         all.append("Atticus")
+        all.append(contentsOf: JarvisSafety.vocabulary())   // JARVIS: names and words from jarvis/voice.py
         all.append(profileName(config + "/me.json"))
         all.append(contentsOf: shortcuts.keys.sorted())
         let appDirs = [NSHomeDirectory() + "/Applications", "/Applications", "/System/Applications", "/System/Applications/Utilities"]
@@ -10479,9 +10480,32 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     @objc func stopFromMenu() { Self.stopEverything(keepCurrent: false) }
     @objc func togglePrivacy() { settings.apply("jarvisPrivacy", !Prefs.bool("jarvisPrivacy")) }
 
+    // Phase 6: words Jarvis wants both speech engines to expect (written by jarvis/voice.py).
+    static func vocabulary() -> [String] {
+        let path = (Prefs.path as NSString).deletingLastPathComponent + "/jarvis-vocabulary.json"
+        return ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [String] ?? []).filter { $0.count <= 40 }.prefix(150).map { $0 }
+    }
+    // Phase 6: a calm British voice for Jarvis, the best installed one; upgrades itself when a better one is downloaded.
+    // Only while the voice is unset or still Jarvis's own earlier pick, so a voice the user chose is never replaced.
+    static let voiceNames = ["Daniel", "Jamie", "Oliver", "Arthur"]   // calm British male voices, best first
+    static func bestVoice(_ names: Set<String>) -> String? {   // "Daniel", "Daniel (Enhanced)", "Daniel (English (UK))": any listing style
+        names.compactMap { name -> (Int, String)? in
+            guard let rank = voiceNames.firstIndex(where: { name == $0 || name.hasPrefix($0 + " (") }) else { return nil }
+            let quality = name.contains("Premium") ? 2 : name.contains("Enhanced") ? 1 : 0
+            return (quality * 10 - rank, name)
+        }.max { $0.0 < $1.0 }?.1
+    }
+    static func pickVoice() {
+        guard let names = installedSayVoices, let best = bestVoice(names) else { NSLog("Jarvis voice: no British male voice installed"); return }
+        let current = Prefs.str("voice"), auto = current.isEmpty || current == Prefs.str("jarvisVoicePick")
+        guard auto else { return }   // a voice the user chose stays
+        if current != best { Prefs.set("voice", best); NSLog("Jarvis voice: %@", best) }
+        Prefs.set("jarvisVoicePick", best)
+    }
+
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
-        paint()
+        paint(); pickVoice()
         DistributedNotificationCenter.default().addObserver(forName: .init("jarvis.stop"), object: nil, queue: .main) { n in
             stopEverything(keepCurrent: n.object as? String == "keep")
         }
