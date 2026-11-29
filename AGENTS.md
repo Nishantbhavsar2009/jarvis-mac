@@ -12,6 +12,14 @@ Fork: https://github.com/Nishantbhavsar2009/jarvis-mac · local clone: this fold
 - **Commit after each working feature and push to `origin` (the fork).** Never push to `upstream`.
 - Never change global settings (e.g. `~/.claude/settings.json`, AI sign-ins) without asking.
 
+## Performance is a requirement (every phase)
+- Local first: anything deterministic answers without AI, under 0.5 s (standard local work under 1 s). Measure with
+  `scripts/jarvis-bench.py` (local only by default; `--ai` spends plan usage, use sparingly) and compare before/after.
+- Never start or wait for AI, screenshots or helper processes on the instant path. No polling; use events.
+- Minimize Claude/Codex usage: no AI classifiers, no nested retries, light model unless the ask needs more.
+- Known costs (docs/jarvis-phase7.5.md): warm Claude worker ~1 s CPU per key press (kept for AI latency); Atticus helper
+  calls launch the app binary (~1 s each); Codex on the ChatGPT plan accepts only its default model.
+
 ## Principles for every phase
 - Keep Atticus's interface, animations and overlay. No separate dashboard: extend the box, menu bar and Settings.
 - Prefer native macOS features, open-source tools and deterministic code over AI. Instant commands use no AI.
@@ -44,6 +52,12 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     (`jarvis-system-last.json`) to an AI brain as data (`_turn['extra']`). Battery: `jarvis-battery.json` (samples, alerts,
     this Mac's normal drain rates); updated by `atticus.py --jarvis-battery-event`, which Atticus.app runs on macOS
     power-source notifications (IOKit, debounced 45 s), so nothing polls.
+  - `jarvis/perf.py` (Phase 7.5): Claude workers start in an empty folder (`$TMPDIR/jarvis-claude-cwd`, not the huge temp
+    dir); local answers abandon the key-down screen read (`perf.answered`); Codex streaming (`jarvis_pi_stream`, one-line
+    hook in `run_pi`).
+  - `jarvis/quick.py` (Phase 7.5): instant date/time answers.
+  - Speed (Phase 7.5): per-ask "answer quickly"/"think deeply" (`_turn['speed']` → wrapped `ask_model`), voice modes set
+    Atticus's `routing` (cheapest/balanced/capable), `jarvisLocalOnly` blocks cloud AI.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -71,7 +85,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   name; only while the voice is unset or Jarvis's earlier pick, `jarvisVoicePick`); one hook line adds the vocabulary to `hints`.
 - Speech benchmark: `scripts/jarvis-speech-bench.py` (never downloads; measures engines that are installed).
 - Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
-- Upstream edits (all marked): atticus.py hook; build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
+- Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
   `apply()` hook, the `hints` vocabulary line and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
   (`data-jarvis` keeps Atticus's voice-settings reader off it) and the Privacy mode row.
 
@@ -105,8 +119,9 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   no duplicate fallback, unsaved-work protection, Keychain notes, hard send/buy/delete rule, safer upstream sync.
 - [x] **Phase 6: Automatic intelligence routing and voice optimization** (built 2026-11-29; tested by Nishant; Daniel (Enhanced) voice installed).
   Next voice step needs his OK: Apple Enhanced/Premium voice download; optional whisper.cpp benchmark.
-- [x] **Phase 7: System diagnostics and battery intelligence** (built 2026-11-29; waiting on Nishant's testing).
+- [x] **Phase 7: System diagnostics and battery intelligence** (built 2026-11-29; tested by Nishant).
   Measured on this Mac: answers in 1.7–2.4 s including Python start; a battery event costs ~0.4 s and ~0.3 s CPU.
+- [x] **Phase 7.5: Speed** (2026-11-29): local 1.3-3.7 s → 0.06-0.30 s, CPU per request 15-23 s → ~1 s. docs/jarvis-phase7.5.md.
 - [ ] Phase 8: Universal quick capture, voice scratchpad and personal knowledge.
 - [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.
 - [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.

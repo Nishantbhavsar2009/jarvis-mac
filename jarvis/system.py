@@ -278,10 +278,10 @@ def suggestion(found, apps):
 
 
 def report_ram():
-    mem, apps = memory(), by_app(processes(1))
+    mem, apps = memory(), by_app(ps_rows())   # ps: ~0.1 s (top's single sample took 1-1.5 s)
     used = f", about {100 - mem['free_pct']}% of {_gb(mem['total'])} in use" if mem['free_pct'] is not None else ''
     text = (f"Measured: memory pressure is {mem['pressure']}{used}; swap {_gb(mem['swap_used'])} of {_gb(mem['swap_total'])}.\n"
-            f"Most memory: {top_list(apps, 'mem', 5)}.")
+            f"Most memory (resident, so memory apps share is counted in each): {top_list(apps, 'mem', 5)}.")
     save_last(text); return text
 
 

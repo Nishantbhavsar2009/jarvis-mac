@@ -691,7 +691,7 @@ class JarvisTests(unittest.TestCase):
     def test_each_question_gets_measured_answers(self):
         self.system_env(swap='used = 6000.00M')
         f = self.a.fast
-        self.assertIn('Most memory: Arc 4.9 GB, Spotify 2.1 GB', f('what is using the most RAM?'))
+        self.assertIn('Most memory (resident, so memory apps share is counted in each): Arc 2.0 GB', f('what is using the most RAM?'))
         self.assertIn('Measured (recent average): the processor is 24% busy across 8 cores. Most CPU (100% = one core): Arc 100%', f('which apps are using the most CPU?'))
         self.assertTrue(f('is my mac overheating?').startswith('No. macOS reports a normal thermal state.'))
         self.assertIn('204.8 GB free of 491.5 GB', f('how much storage do I have left?'))
@@ -747,6 +747,66 @@ class JarvisTests(unittest.TestCase):
         self.system_env()
         with patch.dict(os.environ, {'ATTICUS_LIVE': '1'}):
             self.assertIsNone(jarvis.system.handle('how much swap am i using', True))
+
+    # --- Phase 7.5 -----------------------------------------------------------------------
+    def test_claude_starts_in_an_empty_folder_not_the_whole_temp_dir(self):
+        from jarvis import perf
+        seen = []
+        def fake_start(*a, **k): seen.append(self.a.tempfile.gettempdir()); return None
+        self.a.start_claude = fake_start; perf.install(vars(self.a))
+        self.a.start_claude()
+        self.assertTrue(seen[0].endswith('jarvis-claude-cwd'))
+        self.assertNotEqual(self.a.tempfile.gettempdir(), seen[0])   # only during the start-up call
+
+    def test_local_answers_do_not_wait_for_the_screen_read(self):
+        from jarvis import perf
+        perf.answered.clear()
+        slow = lambda app='': time.sleep(2) or {'text': 'late'}
+        self.a.window_summary = slow; perf.install(vars(self.a))
+        threading = __import__('threading')
+        threading.Timer(.1, perf.answered.set).start()
+        t = time.time(); out = self.a.window_summary('Finder')
+        self.assertLess(time.time() - t, .5)
+        self.assertEqual(out['text'], '(not read: answered locally)')   # non-empty: no screenshot gets started
+        perf.answered.clear()
+        self.a.window_summary = lambda app='': {'text': 'real'}; perf.install(vars(self.a))
+        self.assertEqual(self.a.window_summary('Finder')['text'], 'real')
+
+    def test_codex_streams_text_and_sentences(self):
+        from jarvis import perf
+        perf.pi_reset()
+        ev = lambda kind, **k: {'type': 'message_update', 'assistantMessageEvent': {'type': kind, **k}}
+        _, lines = self.output(lambda: [perf.pi_stream(ev('text_start')), perf.pi_stream(ev('text_delta', delta='Lima is the capital of Peru. ')),
+                                        perf.pi_stream(ev('text_delta', delta='It sits on the coast'))])
+        self.assertTrue(any(l.startswith('♬ Lima is the capital of Peru.') for l in lines), lines)
+        _, lines = self.output(perf.pi_stream, {'type': 'tool_execution_start'})
+        self.assertIn('♬! ', [l if l.endswith(' ') else l + ' ' for l in lines])   # a tool call: what was said was a note
+
+    def test_speed_overrides_and_modes(self):
+        self.prefs({'client': 'claude'})
+        self.a.ask_route('answer quickly: who painted the mona lisa'); self.assertEqual(self.a.ask_model('work'), 'haiku')
+        self.a.ask_route('think deeply about this: is free will compatible with physics'); self.assertEqual(self.a.ask_model('easy'), 'opus')
+        self.a.ask_route('how fast is a cheetah'); self.assertNotIn(self.a.ask_model('easy'), ('opus',))
+        reply, lines = self.output(self.a.fast, 'fast mode')
+        self.assertEqual(lines, ['⚙ routing cheapest']); self.assertTrue(reply.startswith('Fast mode'))
+        self.assertEqual(self.output(self.a.fast, 'deep thinking mode')[1], ['⚙ routing capable'])
+        reply, lines = self.output(self.a.fast, 'local only mode')
+        self.assertEqual(lines, ['⚙ jarvisLocalOnly true'])
+        (answer, _, _), _ = self.output(self.a.run, 'what is the capital of peru')
+        self.assertTrue(answer.startswith('Local-only mode is on')); self.assertEqual(self.calls, [])
+        self.assertEqual(self.a.fast('what time is it?')[:5], "It's ")   # local answers still work
+        self.assertEqual(self.output(self.a.fast, 'turn off local only mode')[1], ['⚙ jarvisLocalOnly false'])
+
+    def test_date_time_and_whatsapp_commas_are_local(self):
+        from jarvis import quick
+        import datetime
+        now = datetime.datetime(2026, 11, 29, 22, 30)
+        self.assertEqual(quick.handle('what time is it', False, now), "It's 10:30 PM.")
+        self.assertEqual(quick.handle("what's tomorrow", False, now), 'Tomorrow is Monday, November 30, 2026.')
+        self.assertEqual(quick.handle('what is the date on friday', False, now), 'Friday is December 4, 2026.')
+        self.assertEqual(quick.handle('how many days until christmas', False, now), '26 days until Friday, December 25, 2026.')
+        self.assertIsNone(quick.handle('how many days until my exam', False, now))
+        self.assertEqual(jarvis.whatsapp_split('WhatsApp, Nishant, I will be late'), [('Nishant', 'I will be late')])
 
 
 if __name__ == '__main__':

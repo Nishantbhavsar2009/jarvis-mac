@@ -7640,6 +7640,7 @@ def run_pi(task, shots=(), request=None):
             try: event = json.loads(line)
             except ValueError: continue
             if not isinstance(event, dict): continue
+            if event.get('type') in ('message_update', 'tool_execution_start'): globals().get('jarvis_pi_stream', lambda e: None)(event)   # JARVIS: stream Codex's words
             if event.get('type') == 'tool_execution_end':
                 failed = bool(event.get('isError'))
                 if failed: run.detail = failed_tool(event.get('toolName'), '', event.get('result', ''))

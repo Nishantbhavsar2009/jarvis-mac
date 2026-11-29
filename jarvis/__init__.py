@@ -29,7 +29,13 @@ ROUTE_MODE = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:always use (?:the\s+)?(
 WHICH = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:which|what)\s+(?:brain|model|ai)\s+(?:are\s+you\s+using|is\s+(?:on|active|this))\W*", re.I)
 
 A = {}            # atticus.py's globals (the live dict after install, so test patches show through)
-_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0, 'reason': '', 'extra': ''}
+_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0, 'reason': '', 'extra': '', 'speed': ''}
+# Phase 7.5: speed. Per ask: "answer quickly" / "think deeply about this". Whole mode by voice: Atticus's own Intelligence
+# setting (fast = cheapest, balanced, deep = capable); "local only mode" blocks every cloud AI request.
+QUICKLY = re.compile(r"\b(?:quickly|briefly)\b|\b(?:answer|reply|tell me) fast\b|\bquick answer\b|\bin (?:a|one) (?:word|sentence)\b", re.I)
+DEEPLY = re.compile(r"\bthink (?:deeply|hard|carefully)\b|\btake your time\b|\bin depth\b|\bthorough(?:ly)?\b|\bstep by step\b", re.I)
+SPEED_MODE = re.compile(r"(?:(?:switch to|use|turn on|go to|enable)\s+)?(fast|quick|balanced|deep thinking|deep|smart(?:est)?)\s+mode(?:\s+on)?", re.I)
+LOCAL_ONLY = re.compile(r"(?:(?:switch to|use|turn on|go|enable)\s+)?local(?:[ -]only)?\s+mode(?:\s+(on|off))?|(?:turn off|disable|leave|exit)\s+local(?:[ -]only)?\s+mode", re.I)
 
 
 def other(brain):
@@ -82,12 +88,18 @@ def install(g):
 
     def ask_route(task):
         route = original_route(task)
+        _turn['speed'] = 'deep' if DEEPLY.search(task or '') else 'fast' if QUICKLY.search(task or '') else ''
         _turn['route'] = route
         _turn['brain'] = turn_brain(route, task)   # decided before Atticus picks a model and warms a worker
         return route
 
     def run(task, p=None, shots=(), **kw):
         from . import safety
+        if A['pref']('jarvisLocalOnly', False) and not safety.privacy_on():   # Local only: answers that need cloud AI say so
+            r = g['run']; r.ok, r.why, r.ran, r.cmds, r.handoff, r.handoffs = False, 'paused', [], [], None, []
+            if p is not None: g['stop_claude'](p)
+            original_say('⌬', 'Local only')
+            return 'Local-only mode is on, so I only answer what I can work out on this Mac. Say “local only mode off” to use Claude or Codex again.', 0, []
         if safety.privacy_on():   # enforced here, not by a prompt: no request leaves the Mac
             r = g['run']; r.ok, r.why, r.ran, r.cmds, r.handoff, r.handoffs = False, 'paused', [], [], None, []
             if p is not None: g['stop_claude'](p)
@@ -111,7 +123,8 @@ def install(g):
         started = time.time()
         fallback = bool(A['pref']('jarvisFallback', True))
         _turn['hold_setup'], _turn['setup'] = fallback, False
-        from . import routing as auto
+        from . import routing as auto, perf
+        perf.pi_reset()
         if _turn.get('extra'):   # "analyze it in depth": the brain gets Jarvis's local measurements as data
             task, _turn['extra'] = task + '\n' + _turn['extra'], ''
         try:
@@ -137,6 +150,7 @@ def install(g):
             ran, observed = list(getattr(r, 'ran', []) or []), list(getattr(r, 'observed', []) or [])
             retry = task + f'\nThe {first} brain failed ({why}); continue the same request.' + g['continuation_context'](ran, observed)
             _turn['brain'] = other(brain)
+            perf.pi_reset()
             second_started = time.time()
             result = original_run(retry, None, shots, **kw)
             auto.record(other(brain), getattr(r, 'ok', False), getattr(r, 'why', '') or '', time.time() - second_started)
@@ -153,9 +167,28 @@ def install(g):
     # --- voice: "use Codex" / "use Claude" / "which brain are you using?" -----------------------
     def fast(text):
         t = ' '.join(str(text or '').split())
+        from . import perf
         mine = personal(t)
         if mine is not None:
+            perf.answered.set()
             return mine
+        m = SPEED_MODE.fullmatch(t)
+        if m and not os.environ.get('ATTICUS_LIVE') == '1':
+            word = m[1].lower()
+            mode = 'cheapest' if word in ('fast', 'quick') else 'balanced' if word == 'balanced' else 'capable'
+            from . import undo
+            undo.record(f'switched to {word} mode', 'pref', {'key': 'routing', 'previous': A['routing_mode']()})
+            print(f'⚙ routing {mode}', flush=True); A['save_pref']('routing', mode)
+            g['fast'].cmds = []; g['fast'].shortcut = g['fast'].failed = None
+            return {'cheapest': 'Fast mode: quick, light models for everything.', 'balanced': 'Balanced mode: light models for quick asks, stronger ones for real work.',
+                    'capable': 'Deep thinking mode: the strongest model for every ask. Slower, and it uses more of your plan.'}[mode]
+        m = LOCAL_ONLY.fullmatch(t)
+        if m and not os.environ.get('ATTICUS_LIVE') == '1':
+            on = not (m[1] and m[1].lower() == 'off' or re.match(r"(?:turn off|disable|leave|exit)", t, re.I))
+            print(f"⚙ jarvisLocalOnly {'true' if on else 'false'}", flush=True); A['save_pref']('jarvisLocalOnly', on)
+            g['fast'].cmds = []; g['fast'].shortcut = g['fast'].failed = None
+            return ('Local-only mode is on: instant commands, notes, diagnostics and everything on this Mac still work; nothing goes to cloud AI.' if on
+                    else 'Local-only mode is off. Claude and Codex are available again.')
         m = ROUTE_MODE.fullmatch(t)
         if m:
             if os.environ.get('ATTICUS_LIVE') == '1': return None
@@ -186,12 +219,21 @@ def install(g):
             print(f'⚙ client {brain}', flush=True)   # Atticus.app saves it, like the Settings switch
             A['save_pref']('client', brain)          # and this process sees it at once
             return f'Very well. {BRAINS[brain]} is now my main brain' + (f', with {BRAINS[other(brain)]} as backup.' if A['pref']('jarvisFallback', True) else '.')
-        return original_fast(text)
+        reply = original_fast(text)
+        if reply is not None and os.environ.get('ATTICUS_LIVE') != '1': perf.answered.set()   # Atticus's own instant answer
+        return reply
     fast.__dict__.update(original_fast.__dict__)
     fast.__wrapped__ = original_fast   # modes run their steps through Atticus's own instant commands
 
-    g.update(client=client, ask_route=ask_route, run=run, fast=fast, say=say)
-    from . import safety, voice
+    original_model = g['ask_model']
+    def ask_model(route='work'):   # "answer quickly" → the light model; "think deeply" → the strongest
+        if _turn.get('speed') == 'fast': return 'haiku'
+        if _turn.get('speed') == 'deep': return 'opus'
+        return original_model(route)
+    ask_model.__wrapped__ = original_model
+    g.update(client=client, ask_route=ask_route, run=run, fast=fast, say=say, ask_model=ask_model)
+    from . import perf, safety, voice
+    perf.install(g)     # Claude starts in an empty folder; instant answers don't wait for the screen read
     voice.install(g)    # dictation cleanup stays local unless jarvisAIDictation is on
     safety.install(g)   # privacy and hard rules wrap everything else
     if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
@@ -344,7 +386,9 @@ def personal(text):
     except Exception: pass
     done = voice.handle(t, live)
     if done is not None: return done
-    from . import system
+    from . import quick, system
+    done = quick.handle(t, live)    # date and time: instant
+    if done is not None: return done
     done = system.handle(t, live)   # diagnostics and battery: measured locally, no AI
     if done is not None: return done
 
@@ -833,11 +877,11 @@ YES = re.compile(r"(?:yes|yeah|yep)(?:[,.!]?\s+(?:please|do it|go ahead|remove i
 SEND = re.compile(r"(?:yes[,.]?\s+)?(?:send(?: it| that| the message)?(?: now)?|go ahead and send(?: it)?)", re.I)
 DONT_SEND = re.compile(r"(?:no|nope|don'?t send(?: it)?|cancel(?: it| that| the message)?|never mind)", re.I)
 WHATSAPP = [   # (name, message) in the order people say them
-    re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app(?:\s+message)?(?:\s+to)?\s+(.+?)(?:\s+saying|\s+that|:|,)\s+(.+)", re.I),
+    re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app,?(?:\s+message)?(?:\s+to)?\s+(.+?)(?:\s+saying|\s+that|:|,)\s+(.+)", re.I),
     re.compile(r"(?:message|text|tell|send)\s+(.+?)\s+on\s+whats ?app(?:\s+saying|\s+that|:|,)?\s+(.+)", re.I),
     re.compile(r"(?:message|text|tell)\s+(.+?)(?:\s+saying|\s+that|:|,)\s+(.+?)\s+on\s+whats ?app", re.I),
 ]
-WHATSAPP_LOOSE = re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app(?:\s+message)?(?:\s+to)?\s+(.+)", re.I)   # "WhatsApp Mom I'll be late"
+WHATSAPP_LOOSE = re.compile(r"(?:send\s+(?:a\s+)?)?whats ?app,?(?:\s+message)?(?:\s+to)?\s+(.+)", re.I)   # "WhatsApp Mom I'll be late"
 
 LAYOUT_READ = """set out to ""
 tell application "System Events"

@@ -438,6 +438,7 @@
     <h3>Jarvis brains</h3>
     <div class="group">
       <div class="row"><div class="t"><b>Main brain</b><span>Or say “use Codex” / “use Claude”.</span></div><div class="seg" data-k="client" data-jarvis><button data-v="claude">Claude</button><button data-v="pi">Codex</button></div></div>
+      <div class="row"><div class="t"><b>Local only</b><span>No cloud AI at all; instant commands, notes and diagnostics still work.</span></div><label class="sw"><input type="checkbox" data-k="jarvisLocalOnly" aria-label="Local only"></label></div>
       <div class="row"><div class="t"><b>AI dictation cleanup</b><span>Off keeps dictation fully on this Mac. On sends dictated text to Claude.</span></div><label class="sw"><input type="checkbox" data-k="jarvisAIDictation" aria-label="AI dictation cleanup"></label></div>
       <div class="row"><div class="t"><b>Fall back to the other brain</b><span>If one fails or hits its limit, the other answers.</span></div><label class="sw"><input type="checkbox" data-k="jarvisFallback" aria-label="Fall back to the other brain"></label></div>
       <div class="row"><div class="t"><b>Choosing a brain</b><span>Automatic picks per ask, rests a brain after limits. Agents and drawing use Claude.</span></div><select data-k="jarvisRouting"><option value="auto">Automatic (recommended)</option><option value="off">Off: main brain for everything</option><option value="quick-codex">Quick asks on Codex, heavy on Claude</option><option value="quick-claude">Quick asks on Claude, heavy on Codex</option></select></div>
