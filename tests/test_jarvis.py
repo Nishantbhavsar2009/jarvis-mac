@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,7 +38,9 @@ class JarvisTests(unittest.TestCase):
             patcher.start(); self.addCleanup(patcher.stop)
         self.prefs({'client': 'pi'})
         jarvis._turn.update(brain=None, route=None, setup=False, hold_setup=False, depth=0)
-        self.calls = []
+        self.calls, self.composer, self.volume, self.dark, self.unsaved = [], '=', (50, False), False, ()
+        from jarvis import safety
+        safety.SECRETS.clear()
 
         def fake_run(task, p=None, shots=(), **kw):   # what atticus.run does to its own attributes, per brain
             r, brain = a.run, a.client()
@@ -148,7 +151,7 @@ class JarvisTests(unittest.TestCase):
         osa.assert_not_called()
 
     def test_add_to_my_tasks_goes_to_reminders(self):
-        with patch.object(self.a, 'osa', return_value='ok') as osa:
+        with patch.object(self.a, 'osa', return_value='x-apple-reminder://AB12') as osa:
             self.assertEqual(self.a.fast('add buy milk to my tasks'), 'Added “buy milk” to your tasks.')
             self.assertEqual(self.a.fast('Jarvis, put call the dentist on my to-do list please'), 'Added “call the dentist” to your tasks.')
             self.assertEqual(self.a.fast('new task: finish the essay'), 'Added “finish the essay” to your tasks.')
@@ -180,12 +183,21 @@ class JarvisTests(unittest.TestCase):
             osa_calls.append((script, args))
             if 'URL, title' in script: return 'https://docs.google.com/d/1, Physics notes'
             if 'Reminders' in script and 'due date' in script: return 'Pay rent\nCall mom\n'
+            if 'AXFocusedUIElement' in script: return self.composer
+            if 'get volume settings' in script: return f'{self.volume[0]},{str(self.volume[1]).lower()}'
+            if 'set volume output volume' in script: self.volume = (int(script.split('volume ')[2].split()[0]), self.volume[1])
+            if 'output muted' in script and 'set volume' in script: self.volume = (self.volume[0], 'without' not in script)
+            if 'return dark mode' in script: return 'true' if self.dark else 'false'
+            if 'set dark mode to' in script: self.dark = script.rstrip().endswith('true')
+            if 'make new reminder' in script: return 'x-apple-reminder://R1'
+            if 'delete r' in script: return 'ok'
+            if 'modified of every document' in script: return 'true' if any(a in script for a in self.unsaved) else ''
             return ''
         for p in (patch.dict(os.environ, {'ATTICUS_DIR': self.root.name}), patch.object(jarvis, '_now', return_value=now),
                   patch.object(self.a, 'front', return_value=front), patch.object(self.a, 'osa', side_effect=osa),
                   patch.object(jarvis, 'weather', return_value="It's 12°C and sunny, high 15°, low 8°."),
                   patch.object(self.a, 'calendar_backend', return_value={'events': [{'title': 'Lab', 'start': '2026-11-30T14:00:00+00:00', 'allDay': False}]}),
-                  patch.object(jarvis.subprocess, 'Popen'), patch.object(jarvis.subprocess, 'run')):
+                  patch.object(jarvis.subprocess, 'Popen'), patch.object(jarvis.subprocess, 'run'), patch.object(jarvis.time, 'sleep')):
             p.start(); self.addCleanup(p.stop)
         jarvis.subprocess.run.return_value.returncode = 0
         return now, osa_calls
@@ -222,7 +234,7 @@ class JarvisTests(unittest.TestCase):
     def test_leaving_saves_mutes_locks_and_remembers(self):
         now, osa_calls = self.phase3_env(front=('Pages', 'Essay'))
         reply = self.a.fast("I'm leaving")
-        self.assertEqual(reply, "Very well, sir. Saved your work in Pages, muting and locking the screen in a few seconds. I'll remember where you were.")
+        self.assertEqual(reply, "Very well, sir. Pressed Save (⌘S) in Pages, muting and locking the screen in a few seconds. I'll remember where you were.")
         self.assertTrue(any('keystroke "s"' in s for s, _ in osa_calls))
         later = jarvis.subprocess.Popen.call_args.args[0][2]
         self.assertIn('set volume with output muted', later); self.assertIn('{control down, command down}', later)
@@ -307,6 +319,7 @@ class JarvisTests(unittest.TestCase):
 
     def test_whatsapp_types_the_message_and_waits_for_send_it(self):
         now, osa_calls = self.phase3_env(front=('WhatsApp', 'Mother'))
+        self.composer = "=I'll be late"
         with self.contacts([{'name': 'Mother', 'phones': ['+1 (555) 010-2233']}]):
             reply = self.a.fast("WhatsApp Mom I'll be late")
         self.assertEqual(reply, "Here's the message for Mother (+1 (555) 010-2233): “I'll be late”. It's typed into WhatsApp but not sent. Say “send it” to send, or “cancel”.")
@@ -322,7 +335,8 @@ class JarvisTests(unittest.TestCase):
         people = [{'name': 'Priya Shah', 'phones': ['+91 98765 43210']}, {'name': 'Priya Rao', 'phones': ['+91 90000 00000']}]
         with self.contacts(people):
             self.assertTrue(self.a.fast('message Priya Shah on WhatsApp saying see you at 6').startswith("Here's the message for Priya Shah (+91 98765 43210): “see you at 6”"))
-            self.assertEqual(self.a.fast('send it'), "WhatsApp isn't in front anymore, so I didn't send anything. Check the message there and press Return yourself.")
+            self.composer = '!notfront'
+            self.assertEqual(self.a.fast('send it'), "WhatsApp didn't come to the front, so I didn't send anything. Check the message there and press Return yourself.")
             self.assertTrue(self.a.fast('WhatsApp Priya hi').startswith('Which Priya? Priya Shah'))
             self.assertIn("couldn't find a phone number for Bob", self.a.fast('WhatsApp Bob: hello'))
             self.a.fast('tell Priya Rao that I am home on whatsapp')
@@ -336,6 +350,153 @@ class JarvisTests(unittest.TestCase):
         self.a.fast("remember mom's number is +44 7700 900123")
         with patch.object(self.a, 'contacts', side_effect=AssertionError('notes come first')):
             self.assertIn('(+44 7700 900123)', self.a.fast('WhatsApp mom saying on my way'))
+
+    # --- Phase 5 -------------------------------------------------------------------------
+    def test_stop_everything_cancels_pending_and_tells_the_app(self):
+        self.phase3_env()
+        from jarvis import safety
+        jarvis._save(jarvis.PENDING, {'kind': 'whatsapp', 'to': 'Mother', 'phone': '1', 'text': 'hi', 't': jarvis._now()})
+        (Path(self.root.name) / 'routine-queue.jsonl').write_text('{"id": "abc"}\n')
+        started = time.time() - 1
+        reply = self.a.fast('Jarvis, stop everything')
+        self.assertTrue(reply.startswith('Stopped everything, sir'))
+        self.assertTrue(safety.stopped_since(started))
+        self.assertEqual(json.loads((Path(self.root.name) / 'jarvis-pending.json').read_text()), {})
+        self.assertEqual((Path(self.root.name) / 'routine-queue.jsonl').read_text(), '')
+        commands = [c.args[0] for c in jarvis.subprocess.run.call_args_list]
+        self.assertIn(['/usr/bin/killall', 'say'], commands)
+        self.assertIn([self.a.APP, '--jarvis-stop', 'keep'], commands)
+        self.assertIsNone(jarvis.personal('send it'))   # the pending WhatsApp is gone for good
+
+    def test_stop_mid_mode_and_no_fallback_after_stop(self):
+        self.phase3_env()
+        from jarvis import safety
+        def atticus_fast(step):
+            if step == 'close Telegram': safety.stop_local()
+            return f'Closed {step[6:]}.' if step.startswith('close') else 'ok'
+        with patch.object(self.a.fast, '__wrapped__', side_effect=atticus_fast) as steps:
+            reply = jarvis.run_mode('study mode', ['close WhatsApp', 'close Telegram', 'open Yab', 'open Things'])
+        self.assertEqual([c.args[0] for c in steps.call_args_list], ['close WhatsApp', 'close Telegram'])
+        self.assertTrue(reply.endswith('Stopped before the rest.'))
+
+    def test_fallback_never_repeats_actions_already_taken(self):
+        self.works = set()
+        def fake_run(task, p=None, shots=(), **kw):
+            r = self.a.run; self.calls.append(self.a.client())
+            r.ran, r.observed, r.handoff, r.ok, r.why = ['osascript -e send the email'], [], None, False, 'plan_limit'
+            return 'failed', 0, []
+        self.a.run = self.original['run']; self.a.fast = self.original['fast']; self.a.say = self.original['say']
+        self.a.client = self.original['client']; self.a.ask_route = self.original['ask_route']
+        self.a.run = fake_run; jarvis.install(vars(self.a))
+        _, lines = self.output(self.a.run, 'email the report')
+        self.assertEqual(self.calls, ['pi'])
+        self.assertIn('▸ Codex stopped partway, after acting. Not retrying on Claude, to avoid doing anything twice', lines)
+
+    def test_privacy_mode_blocks_cloud_ai_screen_and_agents(self):
+        self.phase3_env()
+        from jarvis import safety
+        (reply, lines) = self.output(self.a.fast, 'privacy mode on')
+        self.assertTrue(reply.startswith('Privacy mode is on.')); self.assertIn('⚙ jarvisPrivacy true', lines)
+        self.assertTrue(safety.privacy_on())
+        (answer, _, _), lines = self.output(self.a.run, 'what is the capital of peru')
+        self.assertEqual(answer, safety.PRIVACY_REPLY); self.assertEqual(self.calls, [])   # no brain was asked
+        self.assertEqual(self.a.run.why, 'paused')                                         # Atticus offers no retry
+        self.assertEqual(self.a.look(), []); self.assertIsNone(self.a.start_ai())
+        with self.assertRaises(OSError): self.a.start_claude()
+        with self.assertRaises(RuntimeError): self.a.meeting_call('s', 'r')
+        self.assertEqual(self.a.dictate_cleanup('um so like hello there friend'), self.original_dictate('um so like hello there friend'))
+        self.assertEqual(self.a.gate_verdict({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}})[0], False)
+        self.assertEqual(self.a.fast('remember my bike lock is 1234'), 'Noted. Your bike lock is 1234.')   # local features still work
+        (reply, lines) = self.output(self.a.fast, 'privacy mode off')
+        self.assertIn('⚙ jarvisPrivacy false', lines); self.assertFalse(safety.privacy_on())
+
+    def original_dictate(self, text):
+        return ''.join(self.a.dictate_fallback(c) + sep for c, sep in self.a.dictate_chunks(text)).rstrip()
+
+    def test_send_buy_delete_always_ask_even_with_safe_mode_off(self):
+        self.prefs({'client': 'pi', 'safe': False})
+        helper = patch.object(self.a.subprocess, 'run', return_value=unittest.mock.MagicMock(returncode=0, stdout='', stderr=''))
+        helper.start(); self.addCleanup(helper.stop)   # Atticus's gate may ask its native helper about the front app
+        event = {'tool_name': 'Bash', 'tool_input': {'command': "osascript -e 'tell application \"Mail\" to send m'"}}
+        with patch.dict(os.environ, {'ATTICUS_ASK': self.root.name}), patch.object(self.a, 'ask_user', return_value='n') as ask:
+            self.assertEqual(self.a.gate_verdict(event)[0], False)
+        self.assertEqual(ask.call_args.args[0]['q'], 'Send this?')
+        with patch.dict(os.environ, {'ATTICUS_ASK': self.root.name}), patch.object(self.a, 'ask_user', return_value='y'):
+            self.assertEqual(self.a.gate_verdict(event)[0], True)
+        env = {k: v for k, v in os.environ.items() if k != 'ATTICUS_ASK'}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(self.a.gate_verdict(event)[0], False)   # nobody to ask: it does not happen
+
+    def test_notes_live_in_the_keychain_and_never_in_logs(self):
+        self.phase3_env()
+        notes_file = Path(self.root.name) / 'jarvis-notes.json'
+        notes_file.write_text(json.dumps({'gym code': '7788'}))   # an old plaintext note moves to the Keychain
+        self.assertEqual(self.a.fast("what's my gym code"), 'Your gym code is 7788.')
+        self.assertNotIn('7788', notes_file.read_text())
+        self.a.fast('remember my locker code is 4412')
+        self.assertNotIn('4412', notes_file.read_text())
+        from jarvis import keychain
+        self.assertEqual(keychain.get('locker code'), '4412')
+        from jarvis import safety
+        for name in ('remember_turn', 'log_turn', 'update_chats', 'report'):   # every history writer is scrubbed
+            self.assertTrue(hasattr(getattr(self.a, name), '__wrapped__'), name)
+        self.assertEqual(safety.redact('Your locker code is 4412.'), 'Your locker code is ••••.')
+        self.assertNotIn('4412', json.dumps(jarvis.undo.entries()))
+
+    def test_undo_notes_tasks_volume_dark_brain_and_schedules(self):
+        now, osa_calls = self.phase3_env()
+        f = self.a.fast
+        f('remember my locker code is 1111'); f('remember my locker code is 2222')
+        self.assertEqual(f('undo what you just did'), 'Your locker code is back to what it was.')
+        self.assertEqual(f("what's my locker code"), 'Your locker code is 1111.')
+        f('forget my locker code'); self.assertEqual(f('undo'), 'Your locker code note is back.')
+        f('add buy milk to my tasks')
+        self.assertEqual(f('undo that'), 'Removed “buy milk” from your tasks.')
+        self.assertEqual(osa_calls[-1][1], ('x-apple-reminder://R1',))
+        f('set volume to 20'); self.assertEqual(self.volume, (20, False))
+        f('mute'); self.assertEqual(self.volume, (20, True))
+        self.assertEqual(f('undo'), 'Volume is back to 20%.'); self.assertEqual(self.volume, (20, False))
+        self.assertEqual(f('undo'), 'Volume is back to 50%.'); self.assertEqual(self.volume, (50, False))
+        f('turn on dark mode'); self.assertTrue(self.dark)
+        self.assertEqual(f('undo'), 'Light mode is back.'); self.assertFalse(self.dark)
+        _, lines = self.output(f, 'use claude')
+        self.assertEqual(self.output(f, 'undo')[1], ['⚙ client pi'])
+        f('every day at 7 pm, study mode'); self.assertEqual(len(jarvis.jobs()), 1)
+        self.assertEqual(f('undo'), 'Cancelled that schedule.'); self.assertEqual(jarvis.jobs(), [])
+        self.assertEqual(f('what did you just do?')[:24], 'Last, I did this just no')
+
+    def test_undo_is_honest(self):
+        now, _ = self.phase3_env(front=('WhatsApp', 'x'))
+        self.assertEqual(self.a.fast('undo what you just did'), 'There is nothing of mine to undo.')
+        self.assertIsNone(jarvis.personal('undo'))   # nothing of Jarvis's: the front app's own undo is left alone
+        jarvis.undo.record('sent a WhatsApp to Mother', None, {'hint': "A sent message can't be unsent by me."}, reversible=False)
+        self.assertEqual(self.a.fast('undo'), "I can't undo that: sent a WhatsApp to Mother. A sent message can't be unsent by me.")
+        with patch.object(jarvis.safety.time, 'time', return_value=time.time() + 3600):
+            self.assertIsNone(jarvis.personal('undo'))   # an hour later, bare "undo" isn't assumed to mean Jarvis
+
+    def test_whatsapp_send_rechecks_recipient_and_exact_text(self):
+        now, osa_calls = self.phase3_env(front=('WhatsApp', 'x'))
+        with self.contacts([{'name': 'Mother', 'phones': ['+1 555 010 2233']}]):
+            self.a.fast('WhatsApp Mom: running late')
+        self.composer = '=running late, sorry'   # edited in WhatsApp after Jarvis typed it
+        reply = self.a.fast('send it')
+        self.assertEqual(reply, 'The message to Mother now reads: “running late, sorry”. I didn\'t send it. Say “send it” to send this version, or “cancel”.')
+        self.assertFalse(any('key code 36' in s for s, _ in osa_calls))
+        opened = [c.args[0] for c in jarvis.subprocess.run.call_args_list if c.args[0][:1] == ['/usr/bin/open']]
+        self.assertEqual(opened[-1], ['/usr/bin/open', 'whatsapp://send?phone=15550102233'])   # the chat is reopened by number
+        self.assertEqual(self.a.fast('send it'), 'Sent to Mother: “running late, sorry”.')
+        self.assertTrue(any('key code 36' in s for s, _ in osa_calls))
+        self.composer = '='
+        self.assertIn("can't undo that", self.a.fast('undo'))
+
+    def test_modes_leave_apps_with_unsaved_work_open_and_undo_reopens(self):
+        self.phase3_env()
+        self.unsaved = ('Pages',)
+        with patch.object(self.a.fast, '__wrapped__', side_effect=lambda step: f'Closed {step[6:]}.' if step.startswith('close') else 'ok') as steps:
+            reply = jarvis.run_mode('study mode', ['close Pages', 'close WhatsApp'])
+        self.assertEqual(reply, 'Study mode on. Left Pages open: it has unsaved changes. Closed WhatsApp.')
+        self.assertEqual([c.args[0] for c in steps.call_args_list], ['close WhatsApp'])
+        self.assertEqual(self.a.fast('undo'), "Reopened WhatsApp. Anything that wasn't saved in them before can't be brought back.")
 
 
 if __name__ == '__main__':

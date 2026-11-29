@@ -1,0 +1,99 @@
+# Jarvis: development instructions (shared by Claude Code and Codex)
+
+Jarvis is Nishant's personal fork of **Atticus**, a macOS voice assistant
+(upstream: https://github.com/SaarthurR/atticus-mac, MIT).
+Fork: https://github.com/Nishantbhavsar2009/jarvis-mac · local clone: this folder.
+`CLAUDE.md` only imports this file, so both tools follow the same rules.
+
+## Working with Nishant
+- Nishant is new to coding: explain things simply, in plain words, and keep updates short.
+- **Ask before anything risky.** Never send messages, delete things or buy things without showing him first.
+- Work **one phase at a time**. He tests each phase before the next starts; end each phase with simple manual test steps.
+- **Commit after each working feature and push to `origin` (the fork).** Never push to `upstream`.
+- Never change global settings (e.g. `~/.claude/settings.json`, AI sign-ins) without asking.
+
+## Principles for every phase
+- Keep Atticus's interface, animations and overlay. No separate dashboard: extend the box, menu bar and Settings.
+- Prefer native macOS features, open-source tools and deterministic code over AI. Instant commands use no AI.
+- Minimize Claude/Codex usage, latency, memory and battery. No paid APIs or new subscriptions.
+- Safety rules are enforced in code (jarvis/safety.py), never only in a prompt.
+- Keep custom features modular and upstream-compatible; preserve everything from earlier phases.
+
+## Golden rule: stay mergeable with upstream
+Upstream keeps shipping updates, and a weekly job merges them in. That only works if we rarely touch upstream lines.
+- New logic goes in the `jarvis/` package (new modules) or clearly marked new blocks; upstream files get small hooks only.
+- Mark every edit inside an upstream file with `# JARVIS:` / `// JARVIS:` / `<!-- JARVIS -->` so conflicts are easy to spot.
+- Don't reformat, rename or reorder upstream code. Keep internal names (`com.atticus.app`, `Atticus.app`, `~/.config/atticus`,
+  `ATTICUS_*`, `Atticus.swift`, `atticus.py`). "Jarvis" is only what the user sees.
+- Respect upstream's budget (docs/GUIDE.md → Budget): system prompt under 10,000 characters; anything waiting costs $0.
+
+## The Jarvis layer (how it is wired)
+- `jarvis/` package, copied into the app by build.sh. `atticus.py` calls `jarvis.install(globals())` at startup (hook above
+  `if __name__ == '__main__':`; not for `--selftest` or test imports), which wraps Atticus functions in place.
+  - `jarvis/__init__.py`: brains, voice switch, Phases 2–4 (notes, tasks, modes, scheduler, briefing, leaving, follow-ups,
+    routines, layouts, WhatsApp). New phases add modules instead of growing this file.
+  - `jarvis/safety.py` (Phase 5): stop everything, privacy mode, hard rules, secret redaction, volume/mute/dark mode.
+  - `jarvis/undo.py` (Phase 5): local history of Jarvis's own actions (`~/.config/atticus/jarvis-history.json`) and how to reverse them.
+  - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
+    with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
+- Brains: Atticus `client` setting = main brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
+  Settings `jarvisFallback` (default on), `jarvisRouting`. The box shows the answering brain from a `⌬ <text>` line.
+  Fallback never runs after the first brain already ran commands (no duplicate actions) or after "stop everything".
+- Phase 2: notes index `jarvis-notes.json` (keys only) + values in the Keychain (service "Jarvis Notes"; old plaintext
+  migrates once); note values are redacted from Atticus's history/logs/chats (`safety.redact`). Tasks → Apple Reminders
+  (the reminder id is kept for undo). Modes in `jarvis-modes.json`, run through Atticus's instant commands
+  (`fast.__wrapped__`); a mode leaves apps with unsaved documents open.
+- Phase 3: Jarvis jobs = launchd timers `com.jarvis.job.<id>` → `atticus.py --jarvis-fire <id>`, listed in `jarvis-jobs.json`;
+  results as a notification + `say`. "I'm leaving" presses ⌘S (not in browsers/chat), then pauses music, mutes, locks.
+- Phase 4: layouts in `jarvis-layouts.json` (System Events; needs Accessibility). WhatsApp: `whatsapp://send?phone=&text=`
+  types the message unsent; "send it" (within 3 min) reopens the chat **by the saved number** and sends only if the message
+  box holds exactly the shown text (edited text is shown again first).
+- Phase 5: "stop everything" / ⌃⌥⌘. / menu item → Swift `JarvisSafety.stopEverything` (cancel ask, speech, agents, meeting,
+  drawings) + `atticus.py --jarvis-stop` (stop time in `jarvis-stopped-at`, pending confirmations, queued routine runs,
+  Jarvis helpers, `say`). Privacy mode (`jarvisPrivacy`): Swift turns off wake word and meeting listening and restores
+  them after (`jarvis-privacy-saved.json`); Python blocks every cloud AI request, screen capture, agents, routine runs and
+  AI dictation cleanup; menu bar icon becomes an eye-slash. Hard rule: send/buy/delete always ask, even with Safe mode off.
+- Removing schedules/layouts needs a spoken confirmation (`jarvis-pending.json`).
+- Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
+- Upstream edits (all marked): atticus.py hook; build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
+  `apply()` hook and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
+  (`data-jarvis` keeps Atticus's voice-settings reader off it) and the Privacy mode row.
+
+## Codebase map
+- `Atticus.swift` (~10k lines): native app: hotkey, speech, wake word, overlay box, Settings, updater.
+- `atticus.py` (~10k lines): fast commands, system prompt, AI clients (`client()`, `run_pi()`), agents, routines, gate.
+- `ui/`: HTML pages (box `ui.html`, `settings.html`, …). `tests/`: unittest suite (`tests/test_jarvis.py` for Jarvis).
+- **Both main files are huge: search with grep, read only the lines you need.**
+
+## Build, test, run
+- Build + install + restart: `./build.sh`. Compile-only check: `swiftc … Atticus.swift -o <dir>/Atticus` (the output must be
+  named Atticus: it is the module name). Log: `~/.config/atticus/app.err`.
+- Tests: `ATTICUS_DIR=$(mktemp -d) python3 -m unittest discover -s tests` (scratch config). Tests must never drive the real
+  screen: Atticus's host guard skips any test that launches osascript/open/the app, so fake those calls.
+- Known failures on this Mac (upstream, not ours): `test_hook_and_helper_launch_runs_from_cached_bytecode_outside_the_app`,
+  `test_pi_sigterm_stops_its_descendant`, and `--selftest`'s TradingView check.
+- Settings: `~/.config/atticus/settings.json`; defaults in Atticus.swift `Prefs.defaults`.
+
+## Updates
+- **App updater** (Atticus's `enum Updater`): every 6 h fast-forwards `origin/main` in this folder and rebuilds.
+- **Weekly upstream sync** (`scripts/jarvis-sync-upstream.sh`, launchd `com.jarvis.sync-upstream`, Sundays 10:00):
+  merge in a throwaway worktree → full tests on old and merged code (only new failures stop it) → compile + native
+  self-test → tag `jarvis-last-good`, fast-forward, build (failure restores last-good) → push. Every stop changes nothing
+  and notifies. Undo a synced update: `scripts/jarvis-rollback.sh` (revert commit, rebuild, push; asks first).
+- "Fix the upstream merge": merge `upstream/main` by hand, keep both upstream's changes and our `JARVIS:` edits, test, push.
+
+## Roadmap (status)
+- [x] Setup · [x] Phase 1 brains/name/wake word · [x] Phase 2 notes/tasks/modes · [x] Phase 3 briefing/leaving/follow-ups/routines
+  · [x] Phase 4 layouts/WhatsApp (all tested by Nishant 2026-11-29)
+- [x] **Phase 5: Safety and reliability** (built 2026-11-29): emergency stop, privacy mode, undo, WhatsApp re-check,
+  no duplicate fallback, unsaved-work protection, Keychain notes, hard send/buy/delete rule, safer upstream sync.
+- [ ] Phase 6: Automatic intelligence routing and voice optimization.
+- [ ] Phase 7: System diagnostics and battery intelligence.
+- [ ] Phase 8: Universal quick capture, voice scratchpad and personal knowledge.
+- [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.
+- [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.
+- [ ] Phase 11: WhatsApp and email intelligence.
+- [ ] Phase 12: Intelligent file search, clipboard history and monitoring.
+- [ ] Phase 13: Future You integration.
+- [ ] Phase 14: Performance and reliability audit.
+- [ ] Phase 15: Optional proactive intelligence. **Do not implement until Nishant explicitly asks.**

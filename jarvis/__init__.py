@@ -80,6 +80,12 @@ def install(g):
         return route
 
     def run(task, p=None, shots=(), **kw):
+        from . import safety
+        if safety.privacy_on():   # enforced here, not by a prompt: no request leaves the Mac
+            r = g['run']; r.ok, r.why, r.ran, r.cmds, r.handoff, r.handoffs = False, 'paused', [], [], None, []
+            if p is not None: g['stop_claude'](p)
+            original_say('⌬', 'Privacy mode')
+            return safety.PRIVACY_REPLY, 0, []
         if kw.get('walkthrough') or kw.get('routing_retry') or _turn['depth']:   # Atticus's own follow-up steps stay on the brain that started
             return original_run(task, p, shots, **kw)
         _turn['depth'] += 1
@@ -94,6 +100,8 @@ def install(g):
             return original_run(task, p, shots, **kw)
         if brain != 'claude' and p is not None:
             g['stop_claude'](p); p = None   # the key-down Claude worker is not needed for Codex
+        from . import safety
+        started = time.time()
         fallback = bool(A['pref']('jarvisFallback', True))
         _turn['hold_setup'], _turn['setup'] = fallback, False
         try:
@@ -103,6 +111,11 @@ def install(g):
         r = g['run']   # Atticus keeps per-attempt state on its run function's attributes
         why = getattr(r, 'why', '') or ''
         failed = not getattr(r, 'ok', False) and not isinstance(getattr(r, 'handoff', None), dict) and why in FALLBACK_WHY
+        acted = list(getattr(r, 'ran', []) or [])
+        if fallback and failed and (acted or safety.stopped_since(started)):
+            # The first brain already ran commands: retrying elsewhere could do them twice (a second message, a second purchase).
+            if acted: original_say('▸', f'{BRAINS[brain]} stopped partway, after acting. Not retrying on {BRAINS[other(brain)]}, to avoid doing anything twice')
+            fallback = False
         if fallback and failed:
             first, second = BRAINS[brain], BRAINS[other(brain)]
             reason = 'hit its usage limit' if why in ('plan_limit', 'rate_limited', 'billing') else "couldn't answer"
@@ -133,6 +146,8 @@ def install(g):
             if not m:
                 return f'{BRAINS[main_brain()]} is my main brain at the moment' + (', with the other standing by.' if A['pref']('jarvisFallback', True) else '.')
             brain = 'claude' if m[1].lower() in ('claude', 'anthropic') else 'pi'
+            from . import undo
+            undo.record(f'switched my main brain to {BRAINS[brain]}', 'brain', {'previous': main_brain()})
             print(f'⚙ client {brain}', flush=True)   # Atticus.app saves it, like the Settings switch
             A['save_pref']('client', brain)          # and this process sees it at once
             return f'Very well. {BRAINS[brain]} is now my main brain' + (f', with {BRAINS[other(brain)]} as backup.' if A['pref']('jarvisFallback', True) else '.')
@@ -141,6 +156,10 @@ def install(g):
     fast.__wrapped__ = original_fast   # modes run their steps through Atticus's own instant commands
 
     g.update(client=client, ask_route=ask_route, run=run, fast=fast, say=say)
+    from . import safety
+    safety.install(g)
+    if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
+        safety.stop_local(); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
         fire(sys.argv[2]); sys.exit(0)
     # Attributes Atticus reads from these functions (run.ok, fast.cmds, ...) keep working on the wrappers.
@@ -190,12 +209,46 @@ def _key(words):
     return ' '.join(re.sub(r"[^\w\s'-]", ' ', words).split())
 
 
+def note_index():
+    """{key: {'t': saved at}}. Values live in the macOS Keychain (service "Jarvis Notes"); old plaintext values move there once."""
+    from . import keychain
+    index = _load('jarvis-notes.json', {})
+    if any(isinstance(v, str) for v in index.values()):
+        moved = {}
+        for k, v in index.items():
+            if isinstance(v, str):
+                if not keychain.set(k, v): return {k: v for k, v in index.items()}   # Keychain unavailable: keep them where they are
+                moved[k] = {'t': time.time()}
+            else: moved[k] = v
+        _save('jarvis-notes.json', moved); index = moved
+    return {k: v for k, v in index.items() if isinstance(v, dict)}
+
+
 def notes():
-    return _load('jarvis-notes.json', {})
+    """{key: value}, read from the Keychain."""
+    from . import keychain
+    out = {}
+    for k in note_index():
+        value = keychain.get(k)
+        if value is not None: out[k] = value
+    return out
+
+
+def note_store(key, value):
+    from . import keychain
+    if not keychain.set(key, value): return False
+    index = note_index(); index[key] = {'t': time.time()}; _save('jarvis-notes.json', index)
+    return True
+
+
+def note_drop(key):
+    from . import keychain
+    keychain.delete(key)
+    index = note_index(); index.pop(key, None); _save('jarvis-notes.json', index)
 
 
 def find_note(key):
-    found = notes()
+    found = note_index()
     if key in found: return key
     words = set(key.split())
     close = [k for k in found if words and (words <= set(k.split()) or set(k.split()) <= words)]
@@ -216,16 +269,26 @@ def pause_music():
 
 
 def run_mode(name, steps):
-    said, cmds = [], []
+    from . import safety, undo
+    said, cmds, closed, music, started = [], [], [], False, time.time()
     for step in steps:
         step = str(step).strip()
         if not step: continue
+        if safety.stopped_since(started):   # "stop everything" mid-mode: the rest never runs
+            said.append('Stopped before the rest'); break
         if re.fullmatch(r"(?:pause|stop) (?:the )?music", step, re.I):
             said.append(pause_music()); continue
+        quit_ = re.fullmatch(r"(?:close|quit) (.+)", step, re.I)
+        if quit_ and safety.unsaved(quit_[1]):
+            said.append(f'Left {quit_[1]} open: it has unsaved changes'); continue
         reply = A['fast'].__wrapped__(step) if hasattr(A['fast'], '__wrapped__') else None
         cmds += list(getattr(A['fast'], 'cmds', []) or [])
+        if quit_ and reply and reply.startswith('Closed '): closed.append(reply[7:].rstrip('.'))
+        music = music or bool(reply and re.match(r"play", step, re.I))
         said.append(reply or f'Couldn\'t {step[0].lower() + step[1:]} instantly.')
     A['fast'].cmds = cmds
+    if closed or music:
+        undo.record(f'ran {name}' + (f", closing {', '.join(closed)}" if closed else ''), 'apps_closed', {'apps': closed, 'music': music})
     return f'{name[0].upper() + name[1:]} on. ' + ' '.join(s if s.endswith(('.', '!', '?')) else s + '.' for s in said)
 
 
@@ -234,31 +297,45 @@ def personal(text):
     t = POLITE.sub('', WAKE.sub('', text)).strip()
     if not t: return None
     live = os.environ.get('ATTICUS_LIVE') == '1'   # mid-speech: the words may still change, so never act yet
+    from . import safety
+    done = safety.handle(t, live)
+    if done is not None: return done
 
     m = NOTE_SET.fullmatch(t)
     if m and not re.match(r"how to\b", m[1], re.I):
         if live: return None
         key, value = _key(m[1]), m[2].strip().rstrip('.')
         if not key or not value: return None
-        saved = notes(); saved[key] = value; _save('jarvis-notes.json', saved)
+        from . import keychain, safety, undo
+        before = keychain.get(key) if key in note_index() else None
+        safety.SECRETS.update(v for v in (value, before) if v)
+        if not note_store(key, value): return 'I couldn\'t save that in your Keychain, so I didn\'t keep it.'
+        undo.record(f'saved your {key}', 'note_set', {'key': key, 'had': before is not None}, secret=before)
         A['fast'].cmds = []
         return f'Noted. Your {key} is {value}.'
     m = NOTE_GET.fullmatch(t)
     if m:
         key = find_note(_key(m[1]))
         if key is None: return None   # not a note: Atticus answers ("what's my IP address?")
-        A['fast'].cmds = []
-        return f'Your {key} is {notes()[key]}.'
+        from . import keychain, safety
+        value = keychain.get(key)
+        if value is None: return f"I have a note called {key}, but I couldn't read it from your Keychain."
+        safety.SECRETS.add(value); A['fast'].cmds = []
+        return f'Your {key} is {value}.'
     m = NOTE_FORGET.fullmatch(t)
     if m:
         key = find_note(_key(m[1]))
         if key is None: return None
         if live: return None
-        saved = notes(); saved.pop(key, None); _save('jarvis-notes.json', saved)
+        from . import keychain, undo
+        value = keychain.get(key)
+        note_drop(key)
+        undo.record(f'forgot your {key}', 'note_forget', {'key': key}, secret=value)
         A['fast'].cmds = []
         return f'Forgotten: your {key}.'
     if NOTE_LIST.fullmatch(t):
-        saved = notes()
+        from . import safety
+        saved = notes(); safety.SECRETS.update(saved.values())
         A['fast'].cmds = []
         if not saved: return 'You have no notes yet. Say, for example, "remember my locker code is 4412".'
         return 'Your notes: ' + '; '.join(f'{k}: {v}' for k, v in sorted(saved.items())) + '.'
@@ -268,9 +345,12 @@ def personal(text):
         item = (m[1] or m[2] or '').strip().strip('"\'').rstrip('.')
         if not item: return None
         if live: return None
-        script = 'on run argv\ntell application "Reminders" to make new reminder with properties {name:item 1 of argv}\nreturn "ok"\nend run'
-        if A['osa'](script, item) != 'ok':
+        script = 'on run argv\ntell application "Reminders" to return id of (make new reminder with properties {name:item 1 of argv})\nend run'
+        made = A['osa'](script, item)
+        if not made.startswith('x-apple-reminder'):
             return 'I couldn\'t reach Reminders. Allow Jarvis to control Reminders in System Settings → Privacy & Security → Automation.'
+        from . import undo
+        undo.record(f'added “{item}” to your tasks', 'task_add', {'id': made, 'name': item})
         A['fast'].cmds = [A['shlex'].join(['osascript', '-e', script, item])]
         return f'Added “{item}” to your tasks.'
 
@@ -450,6 +530,8 @@ def fire(identifier, now=None):
         return None
     if row['kind'] != 'once':
         _save(JOBS, [{**r, 'last': slot} if r['id'] == identifier else r for r in jobs()])
+    from . import safety
+    safety.track_pid(os.getpid())   # "stop everything" can end this run
     if row['do'] == 'briefing':
         title, text = 'Morning briefing', briefing(now)
     elif row['do'] == 'mode':
@@ -598,6 +680,8 @@ def phase3(t, live):
         row = next((r for r in jobs() if r['id'] == pending['id']), None)
         if not row: return 'That one is already gone.'
         remove_job(row['id']); A['fast'].cmds = []
+        from . import undo
+        undo.record(f'removed the schedule “{job_label(row)}”', 'job_remove', {'row': row})
         return f"Removed: {job_label(row)}."
 
     if BRIEFING.fullmatch(t):
@@ -611,12 +695,15 @@ def phase3(t, live):
         saved = ''
         if snap['app'] and snap['app'] not in SKIP_SAVE:
             A['osa'](f'tell application "System Events" to tell process "{A["osa_quote"](snap["app"])}" to if frontmost then keystroke "s" using command down', timeout=5)
-            saved = f"Saved your work in {snap['app']}, "
+            saved = f"Pressed Save (⌘S) in {snap['app']}, "
         # after the reply is spoken: pause music, mute, lock (Control-Command-Q)
         later = ('sleep 6; osascript -e \'repeat with a in {"Spotify", "Music"}\' -e \'if application a is running then tell application a to pause\' -e \'end repeat\'; '
                  'osascript -e \'set volume with output muted\'; '
                  'osascript -e \'tell application "System Events" to keystroke "q" using {control down, command down}\'')
-        subprocess.Popen(['/bin/sh', '-c', later], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from . import safety
+        safety.remember_volume('muted the sound and locked the screen when you left (unlocking is up to you)')
+        helper = subprocess.Popen(['/bin/sh', '-c', later], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        safety.track_pid(helper.pid)   # "stop everything" in the next few seconds cancels the mute and lock
         A['fast'].cmds = []
         return f"Very well, sir. {saved or ''}{'m' if saved else 'M'}uting and locking the screen in a few seconds. I'll remember where you were."
 
@@ -647,6 +734,8 @@ def phase3(t, live):
         if not snap['app'] or snap['app'] in ('Atticus', 'Jarvis'): return 'I can\'t tell what “this” is. Bring the window to the front and ask again.'
         remember_activity(snap)
         row = add_job({'kind': 'once', 'at': due, 'do': 'followup', 'snap': snap}); A['fast'].cmds = []
+        from . import undo
+        undo.record(f'scheduled a follow-up for {describe(snap)[3:]}', 'job_add', {'id': row['id']})
         day = '' if time.localtime(due).tm_yday == time.localtime(_now()).tm_yday else time.strftime(' on %A', time.localtime(due))
         return f"Very well. I'll bring back {describe(snap)[3:]} at {fmt_clock(*time.localtime(due)[3:5])}{day}."
 
@@ -680,6 +769,8 @@ def phase3(t, live):
             if thing['do'] == 'briefing' and not kind and not re.search(r"\b(?:today|tomorrow|tonight|once)\b", t, re.I): kind = 'daily'
             row = add_job({**thing, 'kind': kind, 'h': h, 'm': mi} if kind else {**thing, 'kind': 'once', 'at': next_at(h, mi)})
             A['fast'].cmds = []
+            from . import undo
+            undo.record(f'scheduled “{job_label(row)}”', 'job_add', {'id': row['id']})
             return f"Done. {job_label(row)}. Say “list my routines” to see them all."
     return None
 
@@ -800,13 +891,17 @@ def read_windows():
     return rows
 
 
-def apply_layout(windows):
+def apply_layout(windows, reopen=True):
+    """Place saved windows. reopen: start apps that are closed (undo never does)."""
     apps, placed, missing = {}, 0, []
     for row in windows: apps.setdefault(row['app'], []).append(row)
     for app, rows in apps.items():
         bid = rows[0].get('bundle')
         running = A['osa'](f'tell application "System Events" to (exists process "{A["osa_quote"](app)}")', timeout=5) == 'true'
+        if not running and not reopen:
+            missing.append(app); continue
         if not running:
+            apply_layout.opened.append(app)
             subprocess.run(['/usr/bin/open', '-g'] + (['-b', bid] if bid else ['-a', app]), capture_output=True, timeout=20)
             for _ in range(16):   # up to 8 s for its first window
                 if A['osa'](f'tell application "System Events" to count windows of process "{A["osa_quote"](app)}"', timeout=5) not in ('', '0'): break
@@ -817,6 +912,35 @@ def apply_layout(windows):
         placed += n
         if n < len(rows): missing.append(app)
     return placed, missing
+apply_layout.opened = []   # apps a layout had to start, so undo can say it left them open
+
+
+WHATSAPP_COMPOSER = '''tell application "System Events" to tell process "WhatsApp"
+if not frontmost then return "!notfront"
+set v to ""
+try
+set v to value of attribute "AXValue" of (value of attribute "AXFocusedUIElement")
+end try
+return "=" & v
+end tell'''
+
+
+def whatsapp_verify(pending):
+    """Right before Return: reopen the chat by the saved phone number (so the recipient is that number, whatever is on screen),
+    then read the message box and require the exact saved text. True, or why nothing was sent."""
+    if not pending.get('phone'):
+        return 'I lost track of who that message was for, so I didn\'t send it. Check WhatsApp and press Return yourself.'
+    subprocess.run(['/usr/bin/open', 'whatsapp://send?phone=' + pending['phone']], capture_output=True, timeout=20)
+    time.sleep(1.2)   # WhatsApp switches chats
+    out = A['osa'](WHATSAPP_COMPOSER, timeout=5)
+    if out == '!notfront' or not out.startswith('='):
+        return 'WhatsApp didn\'t come to the front, so I didn\'t send anything. Check the message there and press Return yourself.'
+    typed = ' '.join(out[1:].split())
+    if typed != ' '.join(pending['text'].split()):
+        if not typed: return f"The message box in {pending['to']}'s chat is empty now, so I didn't send anything."
+        _save(PENDING, {**pending, 'text': typed, 't': _now()})   # show the new words first; a second "send it" sends them
+        return f"The message to {pending['to']} now reads: “{typed}”. I didn't send it. Say “send it” to send this version, or “cancel”."
+    return True
 
 
 def contact_phone(name):
@@ -862,11 +986,12 @@ def phase4(t, live):
     if pending.get('kind') == 'whatsapp' and fresh:
         if SEND.fullmatch(t):
             if live: return None
-            _save(PENDING, {})
-            front_app = A['front']()[0]
-            if front_app != 'WhatsApp':
-                return 'WhatsApp isn\'t in front anymore, so I didn\'t send anything. Check the message there and press Return yourself.'
+            _save(PENDING, {})   # one confirmation, one send: cleared before anything else can go wrong
+            verdict = whatsapp_verify(pending)
+            if verdict is not True: return verdict
             A['osa']('tell application "System Events" to tell process "WhatsApp" to key code 36', timeout=5)   # Return
+            from . import undo
+            undo.record(f"sent a WhatsApp to {pending['to']}", None, {'hint': 'A sent message can\'t be unsent by me; in WhatsApp you can use Delete for everyone.'}, reversible=False)
             A['fast'].cmds = []
             return f"Sent to {pending['to']}: “{pending['text']}”."
         if DONT_SEND.fullmatch(t):
@@ -880,7 +1005,9 @@ def phase4(t, live):
         saved = _load(LAYOUTS, {})
         name = next((k for k in saved if _key(k) == pending['name']), None)
         if not name: return 'That layout is already gone.'
-        saved.pop(name); _save(LAYOUTS, saved); A['fast'].cmds = []
+        windows = saved.pop(name); _save(LAYOUTS, saved); A['fast'].cmds = []
+        from . import undo
+        undo.record(f"deleted the {pending['name']} layout", 'layout_delete', {'name': pending['name'], 'windows': windows})
         return f"Deleted the {pending['name']} layout."
 
     m = SAVE_LAYOUT.fullmatch(t)
@@ -891,7 +1018,9 @@ def phase4(t, live):
         if not name: return None
         windows = read_windows()
         if not windows: return 'I couldn\'t see any windows. Jarvis may need Accessibility access in System Settings → Privacy & Security.'
-        saved = _load(LAYOUTS, {}); saved[name] = windows; _save(LAYOUTS, saved); A['fast'].cmds = []
+        saved = _load(LAYOUTS, {}); previous = saved.get(name); saved[name] = windows; _save(LAYOUTS, saved); A['fast'].cmds = []
+        from . import undo
+        undo.record(f'saved the {name} layout', 'layout_save', {'name': name, 'previous': previous})
         apps = list(dict.fromkeys(w['app'] for w in windows))
         return f"Saved the {name} layout: {len(windows)} window{'s' if len(windows) != 1 else ''} in {', '.join(apps)}. Say “{name} layout” to bring it back."
 
@@ -911,7 +1040,13 @@ def phase4(t, live):
     if m and _key(m[1]) in layouts():
         if live: return None
         name = _key(m[1])
-        placed, missing = apply_layout(layouts()[name])
+        wanted = layouts()[name]
+        apps = {w['app'] for w in wanted}
+        before = [w for w in read_windows() if w['app'] in apps]   # where they are now, for undo
+        apply_layout.opened = []
+        placed, missing = apply_layout(wanted)
+        from . import undo
+        undo.record(f'arranged your windows into the {name} layout', 'windows', {'windows': before, 'opened': apply_layout.opened})
         A['fast'].cmds = []
         tail = f" I couldn't place every window of {', '.join(missing)}; open more of its windows and ask again." if missing else ''
         return f"{name[0].upper() + name[1:]} layout ready: placed {placed} window{'s' if placed != 1 else ''}.{tail}"
@@ -935,7 +1070,7 @@ def phase4(t, live):
                 url = 'whatsapp://send?' + __import__('urllib.parse').parse.urlencode({'phone': digits, 'text': text})
                 if subprocess.run(['/usr/bin/open', url], capture_output=True, timeout=20).returncode:
                     return 'I couldn\'t open WhatsApp. Is it installed and signed in?'
-                _save(PENDING, {'kind': 'whatsapp', 'to': who, 'text': text, 't': _now()}); A['fast'].cmds = []
+                _save(PENDING, {'kind': 'whatsapp', 'to': who, 'phone': digits, 'text': text, 't': _now()}); A['fast'].cmds = []
                 return (f"Here's the message for {who} ({phone}): “{text}”. It's typed into WhatsApp but not sent. "
                         f"Say “send it” to send, or “cancel”.")
         return f"I couldn't find a phone number for {options[-1][0] if len(options) > 1 else options[0][0]}. Say “remember Mom's number is …” or add it in Contacts."

@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "off" /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "off", "jarvisPrivacy": false /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -7399,6 +7399,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             }
         }
         if k == "microphone" { app.stopWake() }
+        if k == "jarvisPrivacy" { JarvisSafety.privacyChanged() }   // JARVIS
         if k == "dictate" { registerDictateHotkey(); registerPasteHotkey() }
         if k == "draw", v as? Bool == false { app.drawing.clear(); app.unwarm() }
         if k == "meetingSave" { meeting.savingChanged(v as? Bool == true) }
@@ -10093,6 +10094,9 @@ if CommandLine.arguments.dropFirst() == ["--system-ui"] {
 if CommandLine.arguments == [CommandLine.arguments[0], "--raise"] || CommandLine.arguments == [CommandLine.arguments[0], "--raise", "user"] {
     DistributedNotificationCenter.default().postNotificationName(.init("atticus.raise"), object: CommandLine.arguments.count == 3 ? "user" : nil, deliverImmediately: true); usleep(50_000); exit(0)
 }
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--jarvis-stop" {   // JARVIS: "stop everything" said to atticus.py
+    DistributedNotificationCenter.default().postNotificationName(.init("jarvis.stop"), object: CommandLine.arguments.count == 3 ? "keep" : nil, deliverImmediately: true); usleep(50_000); exit(0)
+}
 if CommandLine.arguments.dropFirst() == ["--calendar"] {
     let result: [String: Any]
     do {
@@ -10422,5 +10426,72 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     guard let action, NSApp.sendAction(action, to: nil, from: nil) else { return e }
     return nil
 }
+// JARVIS: emergency stop (⌃⌥⌘. , the menu, or saying "stop everything") and privacy mode. Python side: jarvis/safety.py.
+final class JarvisSafety: NSObject, NSMenuDelegate {
+    static let shared = JarvisSafety()
+    static let privacyPrefs: [String: Any] = ["wakeWord": false, "meeting": false, "meetingNudge": false, "meetingDetect": false]   // what privacy switches off
+    static var savedPath: String { (Prefs.path as NSString).deletingLastPathComponent + "/jarvis-privacy-saved.json" }
+    weak var inner: (NSObject & NSMenuDelegate)?
+
+    static func stopEverything(keepCurrent: Bool) {
+        if !keepCurrent && (app.busy || app.engine.isRunning) { app.cancel() }   // the current ask too, unless it is the one saying "stop"
+        app.shush(); app.drawing.clear(); app.dismissUpgrade()
+        agentsUI.stopAll()
+        if meeting.running { meeting.stop() }
+        if !keepCurrent {
+            let p = py(["--jarvis-stop"]); try? p.run()   // pending confirmations, queued routines, Jarvis's own timers and speech
+            app.show(); app.js("stopped", "Stopped everything"); app.hide(after: 2)
+        }
+        NSLog("Jarvis: stopped everything")
+    }
+
+    static func privacyChanged() {
+        let on = Prefs.bool("jarvisPrivacy"), fm = FileManager.default
+        if on {
+            if !fm.fileExists(atPath: savedPath) {   // remember the user's own choices once, so turning privacy off restores them exactly
+                let saved = privacyPrefs.keys.reduce(into: [String: Any]()) { $0[$1] = Prefs.d[$1] ?? Prefs.defaults[$1] }
+                if let data = try? JSONSerialization.data(withJSONObject: saved) { fm.createFile(atPath: savedPath, contents: data, attributes: [.posixPermissions: 0o600]) }
+            }
+            for (k, v) in privacyPrefs { settings.apply(k, v) }
+        } else if let data = fm.contents(atPath: savedPath), let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for (k, v) in saved { settings.apply(k, v) }
+            try? fm.removeItem(atPath: savedPath)
+        }
+        paint(); settings.push()
+    }
+
+    static func paint() {
+        bar.item.button?.image = NSImage(systemSymbolName: Prefs.bool("jarvisPrivacy") ? "eye.slash" : "waveform", accessibilityDescription: Prefs.bool("jarvisPrivacy") ? "Jarvis, privacy mode" : "Jarvis")
+    }
+
+    func menuNeedsUpdate(_ m: NSMenu) {   // Atticus builds its menu, then Jarvis adds two items near the top
+        inner?.menuNeedsUpdate?(m)
+        let on = Prefs.bool("jarvisPrivacy")
+        let stop = NSMenuItem(title: "Stop Everything", action: #selector(stopFromMenu), keyEquivalent: ".")
+        stop.keyEquivalentModifierMask = [.control, .option, .command]; stop.target = self
+        stop.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: nil)
+        let privacy = NSMenuItem(title: on ? "Privacy Mode Is On (Turn Off)" : "Privacy Mode", action: #selector(togglePrivacy), keyEquivalent: "")
+        privacy.target = self; privacy.state = on ? .on : .off
+        privacy.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)
+        let at = min(3, m.items.count)
+        m.insertItem(stop, at: at); m.insertItem(privacy, at: at + 1); m.insertItem(.separator(), at: at + 2)
+    }
+    @objc func stopFromMenu() { Self.stopEverything(keepCurrent: false) }
+    @objc func togglePrivacy() { settings.apply("jarvisPrivacy", !Prefs.bool("jarvisPrivacy")) }
+
+    static func start() {
+        shared.inner = bar; bar.item.menu?.delegate = shared
+        paint()
+        DistributedNotificationCenter.default().addObserver(forName: .init("jarvis.stop"), object: nil, queue: .main) { n in
+            stopEverything(keepCurrent: n.object as? String == "keep")
+        }
+        // ⌃⌥⌘. from any app (needs the Accessibility permission Atticus already uses) and inside Atticus's own windows.
+        let isStop: (NSEvent) -> Bool = { $0.keyCode == 47 && $0.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option, .command] }
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false) } }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false); return nil }; return e }
+    }
+}
+JarvisSafety.start()
+
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApplication.shared.run()
