@@ -618,6 +618,136 @@ class JarvisTests(unittest.TestCase):
             self.assertIsNotNone(self.a.fast(words), words)
         self.assertEqual(self.calls, [])
 
+    # --- Phase 7 -------------------------------------------------------------------------
+    TOP = ('Processes: 3 total\nPID    %CPU POWER MEM\n1 0 0 1M\n'   # first sample (ignored)
+           'Processes: 3 total\nPID    %CPU POWER MEM\n'
+           '0      45.0 0.0   52M\n'
+           '101    80.5 60.2  3200M+\n'
+           '102    20.0 15.0  1500M\n'
+           '103    40.0 30.0  900M-\n'
+           '104    5.0  2.0   2G\n')
+    PS = ('101 /Applications/Arc.app/Contents/MacOS/Arc\n'
+          '102 /Applications/Arc.app/Contents/Frameworks/ArcCore.framework/Helpers/Browser Helper (Renderer).app/Contents/MacOS/Browser Helper\n'
+          '103 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer\n'
+          '104 /Applications/Spotify.app/Contents/MacOS/Spotify\n')
+
+    def system_env(self, pressure='1', free='60', swap='used = 500.00M', thermal='nominal', df_free=200_000_000, lpm='0',
+                   batt="Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t45%; discharging; 3:10 remaining present: true", top=None):
+        from jarvis import system
+        def run(args, timeout=20):
+            name = os.path.basename(args[0])
+            if name == 'sysctl':
+                return {'hw.memsize': '17179869184', 'kern.memorystatus_vm_pressure_level': pressure, 'vm.loadavg': '{ 2.0 1.0 1.0 }', 'hw.ncpu': '8',
+                        'vm.swapusage': f'total = 2048.00M  {swap}  free = 1.00M', 'kern.boottime': f'{{ sec = {int(time.time()) - 3 * 86400}, usec = 0 }}'}[args[2]]
+            if name == 'memory_pressure': return f'System-wide memory free percentage: {free}%'
+            if name == 'top': return top or self.TOP
+            if name == 'ps' and 'pid=,pcpu=,rss=,comm=' in args:   # the same processes, as ps reports them
+                cpu = {'0': '45.0', '101': '80.5', '102': '20.0', '103': '40.0', '104': '5.0'}
+                return '0 45.0 53248 kernel_task\n' + ''.join(f"{l.split(' ', 1)[0]} {cpu[l.split(' ', 1)[0]]} 1000000 {l.split(' ', 1)[1]}\n" for l in self.PS.splitlines())
+            if name == 'ps': return self.PS
+            if name == 'pmset':
+                return batt if args[-1] == 'batt' else 'Note: No thermal warning level has been recorded' if args[-1] == 'therm' else f' lowpowermode         {lpm}'
+            if name == 'df': return f'Filesystem 1024-blocks Used Available\n/dev/disk3s5 480000000 280000000 {df_free} 60% /System/Volumes/Data'
+            if name == 'system_profiler':
+                return json.dumps({'SPPowerDataType': [{'sppower_battery_health_info': {'sppower_battery_cycle_count': 273, 'sppower_battery_health': 'Good',
+                                                                                         'sppower_battery_health_maximum_capacity': '93%'}}]})
+            if name == 'networkQuality': return json.dumps({'dl_throughput': 254_000_000, 'ul_throughput': 41_000_000, 'responsiveness': 1450})
+            return thermal if args[1:] == ['--jarvis-thermal'] else ''
+        ioreg = unittest.mock.MagicMock(stdout=__import__('plistlib').dumps([{'CycleCount': 273, 'InstantAmperage': (1 << 64) - 1500, 'Voltage': 11000,
+                                                                                'BatteryData': {'DesignCapacity': 5760, 'NominalChargeCapacity': 5143}}]))
+        for p in (patch.object(system, '_run', side_effect=run), patch.object(system.subprocess, 'run', return_value=ioreg),
+                  patch.object(system, 'thermal_state', return_value=thermal)):
+            p.start(); self.addCleanup(p.stop)
+        return system
+
+    def test_apps_are_grouped_and_kernel_named(self):
+        system = self.system_env()
+        apps = {a['name']: a for a in system.by_app(system.processes())}
+        self.assertAlmostEqual(apps['Arc']['cpu'], 100.5); self.assertEqual(apps['Arc']['n'], 2)          # helpers count toward Arc
+        self.assertIn('kernel_task (macOS; high use often means heat management)', apps)
+        self.assertIn('WindowServer (draws the screen)', apps)
+        self.assertAlmostEqual(apps['Spotify']['mem'], 2 * 1073741824)
+
+    def test_why_slow_rules_name_measured_causes(self):
+        system = self.system_env(pressure='4', free='8', thermal='serious', df_free=5_000_000, lpm='1')
+        reply = self.a.fast('Jarvis, why is my Mac running slowly?')
+        self.assertTrue(reply.startswith('Measured: processor'))
+        self.assertIn('Likely: memory is tight (pressure high (critical)); the biggest users are Arc', reply)
+        self.assertIn('Likely: macOS is slowing the processor to cool down (thermal state serious).', reply)
+        self.assertIn('Likely: Low Power Mode is on', reply)
+        self.assertIn("I won't close anything without you.", reply)
+        self.assertEqual(self.calls, [])                                              # no AI
+
+    def test_nothing_measured_offers_deeper_analysis_and_attaches_the_data(self):
+        system = self.system_env()
+        self.PS = '101 /Applications/Arc.app/Contents/MacOS/Arc\n'   # a quiet Mac: one app, lightly used
+        reply = self.a.fast('why is my mac so slow')
+        self.assertIn('Nothing I can measure explains slowness right now', reply)
+        self.assertIsNone(self.a.fast('analyze it in depth'))                          # goes to an AI brain ...
+        (_, _, _), _ = self.output(self.a.run, 'analyze it in depth')
+        self.assertEqual(self.calls, ['pi'])
+        self.assertEqual(jarvis._turn['extra'], '')                                    # ... with the measurements, used once
+
+    def test_each_question_gets_measured_answers(self):
+        self.system_env(swap='used = 6000.00M')
+        f = self.a.fast
+        self.assertIn('Most memory: Arc 4.9 GB, Spotify 2.1 GB', f('what is using the most RAM?'))
+        self.assertIn('Measured (recent average): the processor is 24% busy across 8 cores. Most CPU (100% = one core): Arc 100%', f('which apps are using the most CPU?'))
+        self.assertTrue(f('is my mac overheating?').startswith('No. macOS reports a normal thermal state.'))
+        self.assertIn('204.8 GB free of 491.5 GB', f('how much storage do I have left?'))
+        self.assertIn('6.3 GB of swap in use', f('how much swap am I using?'))
+        self.assertIn('That is a lot', f('how much swap am I using?'))
+        self.assertEqual(f('how fast is my internet?'), "Measured with Apple's speed test: 254 Mbps down, 41 Mbps up. Responsiveness is high, so calls and browsing should feel snappy.")
+        self.assertIn('Energy impact: Arc 75', f('which apps are consuming the most resources?'))
+        health = f('give me a system health check')
+        self.assertIn('Battery: 45%, discharging, health Good (93% capacity, 273 cycles).', health)
+        self.assertIn('Possibly: 6.3 GB of swap is in use', health)
+        self.assertEqual(self.calls, [])
+
+    def test_battery_health_and_drain(self):
+        self.system_env()
+        reply = self.a.fast("how's my battery health?")
+        self.assertEqual(reply, "Battery is at 45% and discharging, about 3:10 left (macOS's estimate). Health: Good, maximum capacity 93% "
+                                "(Apple's measurement), 273 charge cycles. Right now it is supplying about 16.5 W.")
+        drain = self.a.fast("what's draining my battery?")
+        self.assertIn('Highest energy impact over one second: Arc 75', drain)
+        self.assertIn('WindowServer is high', drain)
+
+    def test_no_battery_and_no_invented_temperatures(self):
+        self.system_env(batt="Now drawing from 'AC Power'\n")
+        self.assertEqual(self.a.fast('how is my battery?'), 'This Mac has no battery.')
+        self.assertNotRegex(self.a.fast('is my mac overheating'), r'\d+ ?°')
+
+    def test_threshold_alerts_fire_once_from_power_events(self):
+        system = self.system_env(batt="Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t45%; charging; 1:10 remaining present: true")
+        self.assertEqual(self.a.fast('notify me when my battery reaches 80%'), "Very well. I'll tell you when your battery charges up to 80% (it's at 45% now).")
+        with patch.object(jarvis, 'deliver') as deliver:
+            system.battery_event()
+            deliver.assert_not_called()
+            self.system_env(batt="Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t80%; charging; 0:20 remaining present: true")
+            system.battery_event(); system.battery_event()
+        deliver.assert_called_once_with('Battery', 'Your battery has reached 80% and is still charging.')
+        self.assertEqual(self.a.fast('cancel my battery alerts'), 'There were no battery alerts.')
+
+    def test_unusual_drain_is_detected_against_this_macs_normal(self):
+        system = self.system_env()
+        now = time.time()
+        s = {'samples': [[now - 2000, 60, True], [now - 1000, 52, True]], 'alerts': [], 'rates': [8, 9, 10, 10, 11]}
+        jarvis._save(system.STATE, s)
+        self.system_env(batt="Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t44%; discharging; 1:00 remaining present: true")
+        with patch.object(jarvis, 'deliver') as deliver:
+            system.battery_event(now)
+            system.battery_event(now + 60)   # one alert per two hours, not one per event
+        title, text = deliver.call_args.args
+        self.assertEqual(title, 'Battery draining fast')
+        self.assertIn('Battery is dropping about 29% per hour, about 2.9× your usual 10%', text); self.assertIn('Highest energy impact: Arc', text)
+        self.assertEqual(deliver.call_count, 1)
+
+    def test_diagnostics_wait_for_final_words(self):
+        self.system_env()
+        with patch.dict(os.environ, {'ATTICUS_LIVE': '1'}):
+            self.assertIsNone(jarvis.system.handle('how much swap am i using', True))
+
 
 if __name__ == '__main__':
     unittest.main()

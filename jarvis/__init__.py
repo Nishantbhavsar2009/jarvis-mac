@@ -29,7 +29,7 @@ ROUTE_MODE = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:always use (?:the\s+)?(
 WHICH = re.compile(r"(?:(?:hey\s+)?jarvis\W*\s*)?(?:which|what)\s+(?:brain|model|ai)\s+(?:are\s+you\s+using|is\s+(?:on|active|this))\W*", re.I)
 
 A = {}            # atticus.py's globals (the live dict after install, so test patches show through)
-_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0, 'reason': ''}
+_turn = {'brain': None, 'route': None, 'setup': False, 'hold_setup': False, 'depth': 0, 'reason': '', 'extra': ''}
 
 
 def other(brain):
@@ -112,6 +112,8 @@ def install(g):
         fallback = bool(A['pref']('jarvisFallback', True))
         _turn['hold_setup'], _turn['setup'] = fallback, False
         from . import routing as auto
+        if _turn.get('extra'):   # "analyze it in depth": the brain gets Jarvis's local measurements as data
+            task, _turn['extra'] = task + '\n' + _turn['extra'], ''
         try:
             result = original_run(task, p, shots, **kw)
         finally:
@@ -194,6 +196,9 @@ def install(g):
     safety.install(g)   # privacy and hard rules wrap everything else
     if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
         safety.stop_local(); sys.exit(0)
+    if sys.argv[1:] == ['--jarvis-battery-event']:   # Atticus.app saw a macOS power-source change
+        from . import system
+        system.battery_event(); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
         fire(sys.argv[2]); sys.exit(0)
     # Attributes Atticus reads from these functions (run.ok, fast.cmds, ...) keep working on the wrappers.
@@ -338,6 +343,9 @@ def personal(text):
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass
     done = voice.handle(t, live)
+    if done is not None: return done
+    from . import system
+    done = system.handle(t, live)   # diagnostics and battery: measured locally, no AI
     if done is not None: return done
 
     m = NOTE_SET.fullmatch(t)

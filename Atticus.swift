@@ -10428,6 +10428,7 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     return nil
 }
 // JARVIS: emergency stop (⌃⌥⌘. , the menu, or saying "stop everything") and privacy mode. Python side: jarvis/safety.py.
+import IOKit.ps
 final class JarvisSafety: NSObject, NSMenuDelegate {
     static let shared = JarvisSafety()
     static let privacyPrefs: [String: Any] = ["wakeWord": false, "meeting": false, "meetingNudge": false, "meetingDetect": false]   // what privacy switches off
@@ -10503,9 +10504,21 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
         Prefs.set("jarvisVoicePick", best)
     }
 
+    // Phase 7: battery monitoring on macOS's own power-source events (no polling). jarvis/system.py checks alerts and drain.
+    static var lastPowerEvent = Date.distantPast, lastSource = ""
+    static func powerChanged() {
+        let source = (IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?) ?? ""
+        guard source != lastSource || Date().timeIntervalSince(lastPowerEvent) > 45 else { return }   // at most every 45 s unless plugged/unplugged
+        lastPowerEvent = Date(); lastSource = source
+        let p = py(["--jarvis-battery-event"]); p.standardOutput = FileHandle.nullDevice; try? p.run()
+    }
+
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
         paint(); pickVoice()
+        if let source = IOPSNotificationCreateRunLoopSource({ _ in JarvisSafety.powerChanged() }, nil)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        }
         DistributedNotificationCenter.default().addObserver(forName: .init("jarvis.stop"), object: nil, queue: .main) { n in
             stopEverything(keepCurrent: n.object as? String == "keep")
         }

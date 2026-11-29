@@ -37,6 +37,13 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - `jarvis/routing.py` (Phase 6): automatic brain choice, per-brain health/cooldowns (`jarvis-brains.json`), continuity.
   - `jarvis/voice.py` (Phase 6): speech vocabulary (`jarvis-vocabulary.json`, read by Swift `JarvisSafety.vocabulary()` into
     Atticus's speech `hints`), "learn the word …", local-only dictation cleanup unless `jarvisAIDictation`.
+  - `jarvis/system.py` (Phase 7): diagnostics and battery, built-in tools only (ps ~80 ms for CPU/memory, top 2 samples
+    ~2 s only for energy impact, sysctl, memory_pressure, df, pmset, ioreg, system_profiler, networkQuality, thermal state via
+    ctypes NSProcessInfo). Facts are labelled "Measured"; fixed rules add "Likely"/"Possibly". Never invent metrics (no CPU
+    temperature: it needs sudo). Never kills apps or changes power settings. "Analyze it in depth" passes the last report
+    (`jarvis-system-last.json`) to an AI brain as data (`_turn['extra']`). Battery: `jarvis-battery.json` (samples, alerts,
+    this Mac's normal drain rates); updated by `atticus.py --jarvis-battery-event`, which Atticus.app runs on macOS
+    power-source notifications (IOKit, debounced 45 s), so nothing polls.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -59,6 +66,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   them after (`jarvis-privacy-saved.json`); Python blocks every cloud AI request, screen capture, agents, routine runs and
   AI dictation cleanup; menu bar icon becomes an eye-slash. Hard rule: send/buy/delete always ask, even with Safe mode off.
 - Removing schedules/layouts needs a spoken confirmation (`jarvis-pending.json`).
+- Phase 7 Swift: `import IOKit.ps` and `JarvisSafety.powerChanged()` in the Jarvis block (power-source events → battery event).
 - Phase 6 Swift: `JarvisSafety.pickVoice()` sets the `voice` pref to the best installed British male voice (matched by base
   name; only while the voice is unset or Jarvis's earlier pick, `jarvisVoicePick`); one hook line adds the vocabulary to `hints`.
 - Speech benchmark: `scripts/jarvis-speech-bench.py` (never downloads; measures engines that are installed).
@@ -93,11 +101,12 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 ## Roadmap (status)
 - [x] Setup · [x] Phase 1 brains/name/wake word · [x] Phase 2 notes/tasks/modes · [x] Phase 3 briefing/leaving/follow-ups/routines
   · [x] Phase 4 layouts/WhatsApp (all tested by Nishant 2026-11-29)
-- [x] **Phase 5: Safety and reliability** (built 2026-11-29; waiting on Nishant's testing): emergency stop, privacy mode, undo, WhatsApp re-check,
+- [x] **Phase 5: Safety and reliability** (built 2026-11-29; tested by Nishant): emergency stop, privacy mode, undo, WhatsApp re-check,
   no duplicate fallback, unsaved-work protection, Keychain notes, hard send/buy/delete rule, safer upstream sync.
-- [x] **Phase 6: Automatic intelligence routing and voice optimization** (built 2026-11-29; waiting on Nishant's testing).
+- [x] **Phase 6: Automatic intelligence routing and voice optimization** (built 2026-11-29; tested by Nishant; Daniel (Enhanced) voice installed).
   Next voice step needs his OK: Apple Enhanced/Premium voice download; optional whisper.cpp benchmark.
-- [ ] Phase 7: System diagnostics and battery intelligence.
+- [x] **Phase 7: System diagnostics and battery intelligence** (built 2026-11-29; waiting on Nishant's testing).
+  Measured on this Mac: answers in 1.7–2.4 s including Python start; a battery event costs ~0.4 s and ~0.3 s CPU.
 - [ ] Phase 8: Universal quick capture, voice scratchpad and personal knowledge.
 - [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.
 - [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.
