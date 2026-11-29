@@ -167,11 +167,12 @@ def install(g):
     # --- voice: "use Codex" / "use Claude" / "which brain are you using?" -----------------------
     def fast(text):
         t = ' '.join(str(text or '').split())
-        from . import perf
+        from . import perf, knowledge
         mine = personal(t)
         if mine is not None:
             perf.answered.set()
             return mine
+        if knowledge.capturing(): return None   # brainstorming: half-heard words must never act through Atticus's commands
         m = SPEED_MODE.fullmatch(t)
         if m and not os.environ.get('ATTICUS_LIVE') == '1':
             word = m[1].lower()
@@ -378,9 +379,12 @@ def personal(text):
     t = POLITE.sub('', WAKE.sub('', text)).strip()
     if not t: return None
     live = os.environ.get('ATTICUS_LIVE') == '1'   # mid-speech: the words may still change, so never act yet
-    from . import safety
+    from . import safety, knowledge
     done = safety.handle(t, live)
     if done is not None: return done
+    attached = _turn.get('extra')
+    done = knowledge.handle(t, live)   # Phase 8: scratchpad (first: it owns everything said while open), capture, search
+    if done is not None or knowledge.capturing() or _turn.get('extra') != attached: return done   # new data attached: an AI brain answers
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass
@@ -436,14 +440,8 @@ def personal(text):
         item = (m[1] or m[2] or '').strip().strip('"\'').rstrip('.')
         if not item: return None
         if live: return None
-        script = 'on run argv\ntell application "Reminders" to return id of (make new reminder with properties {name:item 1 of argv})\nend run'
-        made = A['osa'](script, item)
-        if not made.startswith('x-apple-reminder'):
-            return 'I couldn\'t reach Reminders. Allow Jarvis to control Reminders in System Settings → Privacy & Security → Automation.'
-        from . import undo
-        undo.record(f'added “{item}” to your tasks', 'task_add', {'id': made, 'name': item})
-        A['fast'].cmds = [A['shlex'].join(['osascript', '-e', script, item])]
-        return f'Added “{item}” to your tasks.'
+        from . import knowledge, destinations
+        return knowledge.store('task', item, t, dest_override=destinations.named_in(t))   # default destination, no duplicates
 
     m = MODE.fullmatch(t)
     if m:

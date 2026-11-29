@@ -87,6 +87,17 @@ def undo(row):
     elif kind == 'brain':
         print(f"⚙ client {d['previous']}", flush=True); j.A['save_pref']('client', d['previous'])
         said = f"Back to {j.BRAINS.get(d['previous'], d['previous'])} as my main brain."
+    elif kind == 'knowledge_add':
+        from . import knowledge
+        row = knowledge.get(d['id'])
+        if not row: return 'That item is already gone.'
+        knowledge.delete_item(d['id']); said = f"Removed “{row['text'][:60]}”."
+    elif kind == 'knowledge_delete':
+        from . import knowledge
+        knowledge.restore_item(d['row']); said = f"Brought back “{d['row']['text'][:60]}”."
+    elif kind == 'knowledge_edit':
+        from . import knowledge
+        knowledge.update_text(d['id'], d['text']); said = f"Changed it back to “{d['text'][:60]}”."
     elif kind == 'pref':
         print(f"⚙ {d['key']} {d['previous']}", flush=True); j.A['save_pref'](d['key'], d['previous'])
         said = 'Put that setting back.'

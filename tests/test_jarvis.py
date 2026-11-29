@@ -37,7 +37,7 @@ class JarvisTests(unittest.TestCase):
         for patcher in (patch.object(a, 'PREFS', str(Path(self.root.name) / 'settings.json')), patch.object(a, 'DIR', self.root.name)):
             patcher.start(); self.addCleanup(patcher.stop)
         self.prefs({'client': 'pi'})
-        jarvis._turn.update(brain=None, route=None, setup=False, hold_setup=False, depth=0)
+        jarvis._turn.update(brain=None, route=None, setup=False, hold_setup=False, depth=0, extra='', speed='', reason='')
         self.calls, self.composer, self.volume, self.dark, self.unsaved = [], '=', (50, False), False, ()
         from jarvis import safety
         safety.SECRETS.clear()
@@ -152,9 +152,9 @@ class JarvisTests(unittest.TestCase):
 
     def test_add_to_my_tasks_goes_to_reminders(self):
         with patch.object(self.a, 'osa', return_value='x-apple-reminder://AB12') as osa:
-            self.assertEqual(self.a.fast('add buy milk to my tasks'), 'Added “buy milk” to your tasks.')
-            self.assertEqual(self.a.fast('Jarvis, put call the dentist on my to-do list please'), 'Added “call the dentist” to your tasks.')
-            self.assertEqual(self.a.fast('new task: finish the essay'), 'Added “finish the essay” to your tasks.')
+            self.assertEqual(self.a.fast('add buy milk to my tasks'), 'Added “buy milk” to your tasks in Reminders.')
+            self.assertEqual(self.a.fast('Jarvis, put call the dentist on my to-do list please'), 'Added “call the dentist” to your tasks in Reminders.')
+            self.assertEqual(self.a.fast('new task: finish the essay'), 'Added “finish the essay” to your tasks in Reminders.')
         script, item = osa.call_args.args
         self.assertIn('Reminders', script); self.assertEqual(item, 'finish the essay')   # the words travel as an argument, never inside the script
         with patch.object(self.a, 'osa', return_value=''):
@@ -807,6 +807,94 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual(quick.handle('how many days until christmas', False, now), '26 days until Friday, December 25, 2026.')
         self.assertIsNone(quick.handle('how many days until my exam', False, now))
         self.assertEqual(jarvis.whatsapp_split('WhatsApp, Nishant, I will be late'), [('Nishant', 'I will be late')])
+
+    # --- Phase 8 -------------------------------------------------------------------------
+    def knowledge_env(self, selection='', front=('Arc', 'Physics notes')):
+        self.phase3_env(front=front)
+        env = patch.dict(os.environ, {'ATTICUS_SELECTION': selection}); env.start(); self.addCleanup(env.stop)
+        spot = patch.object(jarvis.knowledge, 'spotlight', return_value=[]); spot.start(); self.addCleanup(spot.stop)
+        return jarvis.knowledge
+
+    def test_capture_classifies_and_keeps_the_original(self):
+        k = self.knowledge_env()
+        f = self.a.fast
+        self.assertEqual(f('Jarvis, remember this startup idea: an app that books study rooms'), 'Saved as an idea: “an app that books study rooms”.')
+        self.assertEqual(f('capture this thought: maybe the essay should start with the ending'), 'Saved as a note in your inbox: “maybe the essay should start with the ending”.')
+        self.assertTrue(f('jot down https://arxiv.org/abs/1706.03762 transformers paper').startswith('Saved as a link'))
+        self.assertTrue(f('note that we decided to use SQLite for storage').startswith('Saved as a decision'))
+        self.assertTrue(f('capture review chapter 4 before friday').startswith('Added “review chapter 4 before friday” to your tasks in Reminders'))
+        self.assertTrue(f('save this as something I should research').startswith('Saved as a research topic: “Physics notes”'))   # "this" = the page in front
+        self.assertIn('You already saved that today', f('remember this startup idea: an app that books study rooms'))     # no duplicates
+        row = k.recent('idea')[0]
+        self.assertEqual(row['original'], 'remember this startup idea: an app that books study rooms')
+        self.assertEqual(self.calls, [])
+
+    def test_this_means_selection_first_and_websites_keep_their_address(self):
+        k = self.knowledge_env(selection='Exam moved to Thursday 9am')
+        self.assertEqual(self.a.fast('add this to my tasks'), 'Added “Exam moved to Thursday 9am” to your tasks in Reminders.')
+        k = self.knowledge_env(front=('Arc', 'x'))
+        self.assertEqual(self.a.fast('save this website for later'), 'Saved as a link: “Physics notes”.')
+        self.assertEqual(k.recent('reference')[0]['url'], 'https://docs.google.com/d/1')
+
+    def test_secrets_stay_in_the_keychain_and_notes_still_work(self):
+        self.knowledge_env()
+        self.assertIn('Keychain', self.a.fast('capture the door code is 4412'))
+        self.assertEqual(self.a.fast('remember my bike lock is 0909'), 'Noted. Your bike lock is 0909.')
+        self.assertEqual(jarvis.knowledge.recent(), [])
+
+    def test_future_you_is_honest_and_kept_locally(self):
+        k = self.knowledge_env()
+        reply = self.a.fast('save learn to cook to Future You')
+        self.assertIn('Future You has no supported way', reply)
+        self.assertEqual(k.recent()[0]['dest'], 'future-you')
+
+    def test_decisions_projects_and_search(self):
+        k = self.knowledge_env(front=('Code', 'Jarvis — jarvis/knowledge.py'))
+        self.a.fast('remember what we decided about this project: use FTS5 for search')
+        self.a.fast('remember what we decided about the trip: go in March')
+        self.assertIn('1. use FTS5 for search', self.a.fast('what did we decide about this project?'))
+        self.assertEqual(k.recent('decision')[1]['project'], 'Jarvis')
+        self.a.fast('remember this idea: a flashcard app for physics')
+        self.assertIn('a flashcard app for physics', self.a.fast('what ideas have I saved recently?'))
+        found = self.a.fast('find my notes about physics')
+        self.assertIn('1. a flashcard app for physics', found)
+        self.a.fast('remember my physics locker is 12')
+        self.assertIn("Keychain notes: physics locker", self.a.fast('find my notes about physics'))
+        self.assertNotIn('12', self.a.fast('find my notes about physics').split('Keychain notes')[1].replace('“what', ''))
+        self.assertEqual(self.calls, [])
+
+    def test_delete_edit_export_and_undo(self):
+        k = self.knowledge_env()
+        home = patch.object(self.a, 'HOME', self.root.name); home.start(); self.addCleanup(home.stop)   # never the real Documents folder
+        self.a.fast('remember this idea: solar backpack'); self.a.fast('remember this idea: smart mug')
+        self.a.fast('list my ideas')
+        self.assertEqual(self.a.fast('delete idea 2'), 'Delete “solar backpack”? Say “yes” to confirm.')
+        self.assertEqual(len(k.recent('idea')), 2)
+        self.assertEqual(self.a.fast('yes'), 'Deleted “solar backpack”.')
+        self.assertEqual(self.a.fast('undo'), 'Brought back “solar backpack”.')
+        self.a.fast('list my ideas')
+        self.assertEqual(self.a.fast('change idea 1 to smart mug that tracks water'), 'Changed it to “smart mug that tracks water”.')
+        self.assertIn('2 items', self.a.fast('export my knowledge'))
+        exported = next((Path(self.root.name) / 'Documents').glob('Jarvis export *.md')).read_text()
+        self.assertIn('smart mug that tracks water', exported); self.assertIn('Keychain notes are not included', exported)
+
+    def test_scratchpad_is_local_until_asked(self):
+        k = self.knowledge_env()
+        f = self.a.fast
+        self.assertTrue(f('Jarvis, start a scratchpad').startswith('Scratchpad open'))
+        self.assertEqual(f('we could add a calendar view'), 'Noted (1).')
+        with patch.dict(os.environ, {'ATTICUS_LIVE': '1'}):
+            self.assertIsNone(f('open safari and delete everything'))    # half-heard words never act
+        self.assertEqual(f('open safari'), 'Noted (2).')                   # said while brainstorming: written down, not done
+        self.assertTrue(f('pause scratchpad').startswith('Scratchpad paused'))
+        self.assertIsNotNone(f('what time is it'))                         # paused: normal commands work
+        f('resume scratchpad'); f('maybe a dark theme too')
+        self.assertIn('3 parts', f('finish scratchpad'))
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(f('extract tasks from it'))                      # only now does an AI brain get the transcript
+        self.assertIn('we could add a calendar view. open safari. maybe a dark theme too.', jarvis._turn['extra'])
+        self.assertIn('Do not add or create anything', jarvis._turn['extra'])
+        self.assertEqual(k.recent('scratchpad')[0]['original'], 'we could add a calendar view. open safari. maybe a dark theme too.')
 
 
 if __name__ == '__main__':

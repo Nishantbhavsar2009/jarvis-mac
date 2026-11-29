@@ -11,6 +11,7 @@ Fork: https://github.com/Nishantbhavsar2009/jarvis-mac · local clone: this fold
 - Work **one phase at a time**. He tests each phase before the next starts; end each phase with simple manual test steps.
 - **Commit after each working feature and push to `origin` (the fork).** Never push to `upstream`.
 - Never change global settings (e.g. `~/.claude/settings.json`, AI sign-ins) without asking.
+- Tests must never write outside their scratch folder: patch `HOME`/`DIR` (an export test once wrote to ~/Documents).
 
 ## Performance is a requirement (every phase)
 - Local first: anything deterministic answers without AI, under 0.5 s (standard local work under 1 s). Measure with
@@ -58,6 +59,17 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - `jarvis/quick.py` (Phase 7.5): instant date/time answers.
   - Speed (Phase 7.5): per-ask "answer quickly"/"think deeply" (`_turn['speed']` → wrapped `ask_model`), voice modes set
     Atticus's `routing` (cheapest/balanced/capable), `jarvisLocalOnly` blocks cloud AI.
+  - `jarvis/knowledge.py` (Phase 8): quick capture, voice scratchpad, personal knowledge. SQLite + FTS5 at
+    `~/.config/atticus/jarvis-knowledge.db` (0600): kinds task/idea/decision/reference/research/event/scratchpad/inbox, keeps the
+    original words, source app/title/URL, destination + external id. Fixed-rule classification (`classify`); "this" = selected
+    text (`ATTICUS_SELECTION`) else the front page/document. Secrets are refused (→ Keychain notes); "remember my X is Y"
+    always stays a Keychain note. Duplicates (same kind, 90 days) are reported, not saved. While a scratchpad is open
+    (`jarvis-scratchpad.json`) everything said is appended, never acted on (live words return None and skip Atticus's
+    instant commands). AI only on request (summarize/organize/extract tasks, "summarize my ideas about X") via
+    `_turn['extra']` with only the relevant items. Search: FTS + Keychain note names (never values) + Spotlight
+    (Documents, Desktop). Delete needs a spoken yes; edit/delete/add are undoable; export → ~/Documents/Jarvis export DATE.md.
+  - `jarvis/destinations.py` (Phase 8): task destination adapters (Reminders; Things in Phase 9; Future You = honest
+    placeholder, kept in the local inbox). Default `jarvisTaskDestination`, "… to Things/Reminders" overrides.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -122,7 +134,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 7: System diagnostics and battery intelligence** (built 2026-11-29; tested by Nishant).
   Measured on this Mac: answers in 1.7–2.4 s including Python start; a battery event costs ~0.4 s and ~0.3 s CPU.
 - [x] **Phase 7.5: Speed** (2026-11-29): local 1.3-3.7 s → 0.06-0.30 s, CPU per request 15-23 s → ~1 s. docs/jarvis-phase7.5.md.
-- [ ] Phase 8: Universal quick capture, voice scratchpad and personal knowledge.
+- [x] **Phase 8: Universal quick capture, voice scratchpad and personal knowledge** (built 2026-11-30; not yet tested by Nishant).
+  Real checks: capture/search/delete/scratchpad 0.14-0.68 s, no AI.
 - [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.
 - [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.
 - [ ] Phase 11: WhatsApp and email intelligence.
