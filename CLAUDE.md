@@ -21,6 +21,22 @@ That only works if our changes rarely touch the same lines as upstream's.
 - Respect upstream's budget (docs/GUIDE.md → Budget): system prompt under 10,000 characters, instant commands need no AI,
   anything that waits costs $0 while waiting.
 
+## The Jarvis layer (how our changes are wired)
+- `jarvis.py`: all Jarvis logic. `atticus.py` calls `jarvis.install(globals())` at startup (hook just above
+  `if __name__ == '__main__':`), which wraps Atticus's `client`, `ask_route`, `run`, `fast` and `say` in place.
+  Not loaded for `--selftest` or when tests import atticus; `tests/test_jarvis.py` tests it on a private copy.
+- Brains: Atticus `client` setting = main brain (`claude` = Claude Code, `pi` = Codex via Pi on the ChatGPT plan).
+  Settings `jarvisFallback` (bool, default on) and `jarvisRouting` (`off` / `quick-codex` / `quick-claude`).
+  The box shows the answering brain from a `⌬ <text>` output line (handled in ui/ui.html, `JARVIS:` line).
+- Name: Swift `loadPage()` and the menu's `title()` swap "Atticus"→"Jarvis" in what's shown; `say()` does it for Python text.
+  Internal names (bundle id, `Atticus.app`, `~/.config/atticus`) stay Atticus on purpose.
+- Other `JARVIS:` edits: build.sh copies jarvis.py; Atticus.swift `Prefs.defaults` (wake word "Jarvis", jarvis* defaults);
+  ui/settings.html "Jarvis brains" group (its client switch has `data-jarvis` so Atticus's voice-settings reader skips it).
+- Known upstream test failures on this Mac (not ours): `test_hook_and_helper_launch_runs_from_cached_bytecode_outside_the_app`,
+  `test_pi_sigterm_stops_its_descendant`, and `--selftest`'s TradingView check.
+- Nishant's `~/.claude/settings.json` points Claude Code at a local proxy (localhost:20128, free OpenRouter models), not
+  the Claude plan; when that proxy is down the Claude brain fails with a sign-in error. Don't change it without asking.
+
 ## Codebase map
 - `Atticus.swift` (~10k lines): the native app: hotkey, speech, wake word, overlay box, Settings window, updater.
 - `atticus.py` (~10k lines): the brain: fast commands, system prompt (`SYSTEM`, `system_prompt()`), AI clients
@@ -47,7 +63,7 @@ That only works if our changes rarely touch the same lines as upstream's.
 
 ## Feature plan (status)
 - [x] **Setup**: clone, upstream remote, CLAUDE.md, build, weekly upstream sync.
-- [ ] **Phase 1**
+- [x] **Phase 1** (built 2026-11-29; waiting on Nishant's testing)
   - Name it Jarvis (what the user sees). Wake word "Hey Jarvis" (`wakeWordName` setting already exists).
   - Jarvis personality: calm, witty, a bit formal.
   - Two brains: Claude Code (Claude plan) and Codex (ChatGPT plan, through Pi) available together.

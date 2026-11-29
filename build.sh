@@ -23,6 +23,7 @@ FAILURE=64   # package
 APP="$STAGE/Atticus.app"   # stage resources and signing before replacing the installed app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ui"
 cp atticus.py "$APP/Contents/Resources/"
+[ ! -f jarvis.py ] || cp jarvis.py "$APP/Contents/Resources/"   # JARVIS: personal layer rides along
 cp ui/*.html ui/*.js ui/*.css "$APP/Contents/Resources/ui/"
 cp ui/AppIcon.icns "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<P

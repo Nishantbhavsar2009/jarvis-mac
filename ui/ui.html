@@ -1160,6 +1160,7 @@
           b.onclick = e => { e.stopPropagation(); b.remove(); post({ send: `That's wrong, try again: ${q}\n(If it isn't clear what to change, ask me what was wrong.)` }); };
           clock.append(b);
         }
+      } else if (tag === '⌬' && turn()) { clockBegin(); clock?.querySelector('.brain')?.remove(); clock?.append(Object.assign(document.createElement('span'), { className: 'brain', textContent: '· ' + s }));   // JARVIS: which brain answered
       } else if (tag === '✎' && turn()) { try { receipt(JSON.parse(s)); } catch {}
       } else if (tag === 'i' && turn()) {
         const learned = s.startsWith('Learned: '), kofi = s.startsWith('Support: '), d = document.createElement('div');   // "Learned" when it saved a rule, the Ko-fi line, else "Tip"

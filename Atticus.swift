@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Atticus", "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "off" /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -1106,7 +1106,8 @@ func loadPage(_ web: WKWebView, _ name: String) {
     let i18n = (try? String(contentsOfFile: dir + "/ui/i18n.js", encoding: .utf8)) ?? ""
     let language = "window.atticusLanguage = '\(Prefs.uiLanguage)'; window.atticusAutoLanguage = '\(Prefs.resolveUILanguage("auto"))';\n"
     web.loadHTMLString(html.replacingOccurrences(of: "/*TOKENS*/", with: tokens).replacingOccurrences(of: "/*ORBS*/", with: orbs)
-        .replacingOccurrences(of: "/*I18N*/", with: language + i18n), baseURL: nil)
+        .replacingOccurrences(of: "/*I18N*/", with: language + i18n)
+        .replacingOccurrences(of: "Atticus", with: "Jarvis"), baseURL: nil)   // JARVIS: the name the user sees
 }
 
 // The system arrow as window.obCursor (a 2x PNG, its size and hot spot in points), for setup's Show me how loop.
@@ -6937,7 +6938,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
               let data = String(source[begin.upperBound..<end.lowerBound]).data(using: .utf8) else { return [:] }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: String]] ?? [:]
     }()
-    func title(_ text: String) -> String { Self.translations[Prefs.uiLanguage]?[text] ?? text }
+    func title(_ text: String) -> String { (Self.translations[Prefs.uiLanguage]?[text] ?? text).replacingOccurrences(of: "Atticus", with: "Jarvis") }   // JARVIS: name
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems()
         let keys = Prefs.str("hotkeyLabel")

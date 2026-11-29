@@ -433,6 +433,13 @@
     <div class="group">
       <div class="row"><div class="t"><b>AI provider</b><span id="clientwhy"></span></div><div class="seg" data-k="client"><button data-v="claude">Claude</button><button data-v="devin">Devin</button><button data-v="pi">Pi</button></div></div>
     </div>
+    <!-- JARVIS: two brains (logic in jarvis.py). Codex = Pi on the ChatGPT plan. -->
+    <h3>Jarvis brains</h3>
+    <div class="group">
+      <div class="row"><div class="t"><b>Main brain</b><span>Or say “use Codex” / “use Claude”.</span></div><div class="seg" data-k="client" data-jarvis><button data-v="claude">Claude</button><button data-v="pi">Codex</button></div></div>
+      <div class="row"><div class="t"><b>Fall back to the other brain</b><span>If one fails or hits its limit, the other answers.</span></div><label class="sw"><input type="checkbox" data-k="jarvisFallback" aria-label="Fall back to the other brain"></label></div>
+      <div class="row"><div class="t"><b>Split the work</b><span>Agents and drawing always use Claude.</span></div><select data-k="jarvisRouting"><option value="off">Off: main brain for everything</option><option value="quick-codex">Quick asks on Codex, heavy on Claude</option><option value="quick-claude">Quick asks on Claude, heavy on Codex</option></select></div>
+    </div>
     <h3 id="modelsheading">Models</h3>
     <div class="group" id="models">
       <div class="row"><div class="t"><b>Intelligence</b></div><div class="seg" data-k="routing"><button data-v="cheapest">Cheapest</button><button data-v="balanced">Balanced</button><button data-v="capable">Most capable</button></div>

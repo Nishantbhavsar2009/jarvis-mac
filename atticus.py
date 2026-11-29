@@ -10453,6 +10453,10 @@ def run_main():
             sys.exit(70)   # handled and reported; Swift reports all other abnormal exits
 
 
+if __name__ == '__main__' and sys.argv[1:] != ['--selftest']:   # JARVIS: personal additions live in jarvis.py
+    try: import jarvis; jarvis.install(globals())
+    except Exception as e: print(f'jarvis: not loaded: {e!r}', file=sys.stderr)
+
 if __name__ == '__main__':
     if sys.argv[1:] != ['--selftest']: install_exception_hooks()   # a developer check run against their own settings is not a user crash
     if sys.argv[1:] == ['--selftest']:
