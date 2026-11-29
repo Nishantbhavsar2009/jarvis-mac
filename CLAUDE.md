@@ -28,6 +28,10 @@ That only works if our changes rarely touch the same lines as upstream's.
 - Brains: Atticus `client` setting = main brain (`claude` = Claude Code, `pi` = Codex via Pi on the ChatGPT plan).
   Settings `jarvisFallback` (bool, default on) and `jarvisRouting` (`off` / `quick-codex` / `quick-claude`).
   The box shows the answering brain from a `⌬ <text>` output line (handled in ui/ui.html, `JARVIS:` line).
+- Phase 2 (`personal()` in jarvis.py, checked before Atticus's fast path, all instant/no AI, never acts mid-speech):
+  notes in `~/.config/atticus/jarvis-notes.json` (0600); "add X to my tasks" → Apple Reminders default list via osascript
+  (text passed as an argument); modes in `~/.config/atticus/jarvis-modes.json` = lists of spoken steps run through
+  Atticus's own instant commands (`fast.__wrapped__`), plus Jarvis's own "pause music".
 - Name: Swift `loadPage()` and the menu's `title()` swap "Atticus"→"Jarvis" in what's shown; `say()` does it for Python text.
   Internal names (bundle id, `Atticus.app`, `~/.config/atticus`) stay Atticus on purpose.
 - Other `JARVIS:` edits: build.sh copies jarvis.py; Atticus.swift `Prefs.defaults` (wake word "Jarvis", jarvis* defaults);
@@ -71,7 +75,7 @@ That only works if our changes rarely touch the same lines as upstream's.
     - Automatic fallback: if one fails or hits its usage limit, retry the request on the other.
     - Optional routing setting: quick asks on one brain, heavy jobs/agents/drawing on the other.
     - Show which brain answered.
-- [ ] **Phase 2**: personal notes ("remember my locker code is 4412" / "what's my locker code?"), stored locally;
+- [x] **Phase 2** (built 2026-11-29; waiting on Nishant's testing): personal notes ("remember my locker code is 4412" / "what's my locker code?"), stored locally;
   "add X to my tasks" → Apple Reminders; ready-made shortcuts (e.g. "study mode": close distractions, open apps, start music).
 - [ ] **Phase 3**: morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
   (save work, mute, lock screen); follow-ups ("remind me about this in 2 hours" brings back what I was looking at);
