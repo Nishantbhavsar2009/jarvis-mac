@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -166,6 +167,104 @@ class JarvisTests(unittest.TestCase):
             (Path(self.root.name) / 'jarvis-modes.json').write_text(json.dumps({'Focus Mode': ['open Nowhere']}))
             self.assertEqual(self.a.fast('focus mode on'), "Focus mode on. Couldn't open Nowhere instantly.")
         self.assertIsNone(jarvis.personal('airplane mode'))
+
+    # --- Phase 3 -------------------------------------------------------------------------
+    def phase3_env(self, front=('Google Docs', 'Physics notes')):
+        """Fake clock (Mon Nov 30 2026, 10:00), screen, weather, calendar and Reminders; launchd jobs go to a scratch folder."""
+        now = time.mktime((2026, 11, 30, 10, 0, 0, 0, 0, -1))
+        osa_calls = []
+        def osa(script, *args, timeout=60):
+            osa_calls.append((script, args))
+            if 'URL, title' in script: return 'https://docs.google.com/d/1, Physics notes'
+            if 'Reminders' in script and 'due date' in script: return 'Pay rent\nCall mom\n'
+            return ''
+        for p in (patch.dict(os.environ, {'ATTICUS_DIR': self.root.name}), patch.object(jarvis, '_now', return_value=now),
+                  patch.object(self.a, 'front', return_value=front), patch.object(self.a, 'osa', side_effect=osa),
+                  patch.object(jarvis, 'weather', return_value="It's 12°C and sunny, high 15°, low 8°."),
+                  patch.object(self.a, 'calendar_backend', return_value={'events': [{'title': 'Lab', 'start': '2026-11-30T14:00:00+00:00', 'allDay': False}]}),
+                  patch.object(jarvis.subprocess, 'Popen'), patch.object(jarvis.subprocess, 'run')):
+            p.start(); self.addCleanup(p.stop)
+        return now, osa_calls
+
+    def test_time_words(self):
+        now = time.mktime((2026, 11, 30, 10, 0, 0, 0, 0, -1))
+        self.assertEqual(jarvis.parse_when('in 2 hours', now), now + 7200)
+        self.assertEqual(jarvis.parse_when('in half an hour', now), now + 1800)
+        self.assertEqual(jarvis.parse_when('in an hour and a half', now), now + 5400)
+        self.assertEqual(jarvis.parse_when('in twenty minutes', now), now + 1200)
+        self.assertEqual(time.localtime(jarvis.parse_when('at 5', now))[2:5], (30, 17, 0))           # 5 means 5 PM
+        self.assertEqual(time.localtime(jarvis.parse_when('at 9 am', now))[2:5], (1, 9, 0))         # already past: tomorrow
+        self.assertEqual(time.localtime(jarvis.parse_when('tomorrow', now))[2:5], (1, 9, 0))
+        self.assertEqual(time.localtime(jarvis.parse_when('tomorrow at 8 pm', now))[2:5], (1, 20, 0))
+        self.assertIsNone(jarvis.parse_when('sometime', now))
+
+    def test_morning_briefing_now_and_scheduled(self):
+        now, _ = self.phase3_env()
+        text = self.a.fast('Jarvis, give me my morning briefing')
+        self.assertTrue(text.startswith('Good morning, sir. It\'s 12°C and sunny'))
+        self.assertIn('Today you have 1 event: Lab at', text); self.assertIn('2 tasks are due: Pay rent, Call mom.', text)
+        reply = self.a.fast('set my morning briefing for 7:30')
+        self.assertEqual(reply, 'Done. Every day at 7:30 AM: morning briefing. Say “list my routines” to see them all.')
+        self.assertIn('Weekdays at 7:00 AM: morning briefing', self.a.fast('brief me every weekday at 7'))
+        self.assertEqual([r['kind'] for r in jarvis.jobs()], ['weekdays'])   # a new briefing time replaces the old one
+        plist = Path(self.root.name) / 'launchagents' / f"com.jarvis.job.{jarvis.jobs()[0]['id']}.plist"
+        self.assertTrue(plist.exists())
+
+    def test_calendar_permission_missing_is_explained(self):
+        self.phase3_env()
+        with patch.object(self.a, 'calendar_backend', return_value={'need': 'calendar'}):
+            self.assertIn('allow Calendars for Jarvis', jarvis.calendar_today())
+
+    def test_leaving_saves_mutes_locks_and_remembers(self):
+        now, osa_calls = self.phase3_env(front=('Pages', 'Essay'))
+        reply = self.a.fast("I'm leaving")
+        self.assertEqual(reply, "Very well, sir. Saved your work in Pages, muting and locking the screen in a few seconds. I'll remember where you were.")
+        self.assertTrue(any('keystroke "s"' in s for s, _ in osa_calls))
+        later = jarvis.subprocess.Popen.call_args.args[0][2]
+        self.assertIn('set volume with output muted', later); self.assertIn('{control down, command down}', later)
+        with patch.object(jarvis, '_now', return_value=now + 1500):
+            self.assertEqual(self.a.fast('what was I doing?'), '25 minutes ago you were in Pages, on “Essay”. Say “take me back” to reopen it.')
+        self.assertEqual(self.a.fast('take me back'), 'Reopening Pages, on “Essay”.')
+
+    def test_leaving_from_a_browser_does_not_press_save(self):
+        _, osa_calls = self.phase3_env(front=('Arc', 'Physics notes'))
+        self.assertTrue(self.a.fast("i'm heading out").startswith('Very well, sir. Muting'))
+        self.assertFalse(any('keystroke "s"' in s for s, _ in osa_calls))
+
+    def test_follow_up_brings_the_page_back_later(self):
+        now, _ = self.phase3_env(front=('Arc', 'whatever'))
+        reply = self.a.fast('remind me about this in 2 hours')
+        self.assertEqual(reply, 'Very well. I\'ll bring back Arc, on “Physics notes” at 12:00 PM.')
+        (row,) = jarvis.jobs()
+        self.assertEqual((row['kind'], row['at'], row['snap']['url']), ('once', now + 7200, 'https://docs.google.com/d/1'))
+        with patch.object(jarvis, 'deliver') as deliver:
+            self.assertIsNone(jarvis.fire(row['id'], now + 60))        # too early: nothing
+            jarvis.fire(row['id'], now + 7200)
+        deliver.assert_called_once_with('Follow-up', 'You asked me to bring this back: Physics notes.')
+        self.assertIn(['/usr/bin/open', '-a', 'Arc', 'https://docs.google.com/d/1'], [c.args[0] for c in jarvis.subprocess.run.call_args_list])
+        self.assertEqual(jarvis.jobs(), [])                            # one-time jobs clean up after themselves
+
+    def test_easy_routines_list_and_confirmed_removal(self):
+        now, _ = self.phase3_env()
+        self.assertEqual(self.a.fast('every day at 7 pm, study mode'), 'Done. Every day at 7:00 PM: study mode. Say “list my routines” to see them all.')
+        self.assertIn('Weekdays at 3:30 PM: break mode', self.a.fast('on weekdays at 3:30 pm start break mode'))
+        self.assertIsNone(jarvis.personal('every day at 8, summarize my email'))   # not a Jarvis command: Atticus's AI routines take it
+        listed = self.a.fast('list my routines')
+        self.assertTrue(listed.startswith('Scheduled: 1. Every day at 7:00 PM: study mode. 2. Weekdays'))
+        ask = self.a.fast('cancel the study mode routine')
+        self.assertEqual(ask, 'Remove “Every day at 7:00 PM: study mode”? Say “yes, remove it” to confirm.')
+        self.assertEqual(len(jarvis.jobs()), 2)                       # nothing removed until confirmed
+        self.assertEqual(self.a.fast('yes, remove it'), 'Removed: Every day at 7:00 PM: study mode.')
+        self.assertEqual([r['mode'] for r in jarvis.jobs()], ['break mode'])
+
+    def test_daily_job_runs_once_per_day_and_skips_when_too_late(self):
+        now, _ = self.phase3_env()
+        row = jarvis.add_job({'do': 'briefing', 'kind': 'daily', 'h': 9, 'm': 50})
+        with patch.object(jarvis, 'deliver') as deliver:
+            self.assertIsNotNone(jarvis.fire(row['id'], now))          # 10 minutes late is fine
+            self.assertIsNone(jarvis.fire(row['id'], now + 60))        # already ran today
+            self.assertIsNone(jarvis.fire(row['id'], now + 6 * 3600))  # same day, still once
+        self.assertEqual(deliver.call_count, 1)
 
 
 if __name__ == '__main__':

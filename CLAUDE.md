@@ -32,6 +32,12 @@ That only works if our changes rarely touch the same lines as upstream's.
   notes in `~/.config/atticus/jarvis-notes.json` (0600); "add X to my tasks" → Apple Reminders default list via osascript
   (text passed as an argument); modes in `~/.config/atticus/jarvis-modes.json` = lists of spoken steps run through
   Atticus's own instant commands (`fast.__wrapped__`), plus Jarvis's own "pause music".
+- Phase 3 (`phase3()` in jarvis.py): Jarvis jobs = launchd timers `com.jarvis.job.<id>` running `atticus.py --jarvis-fire <id>`
+  (handled in `install()`), listed in `~/.config/atticus/jarvis-jobs.json`; results arrive as a notification + `say`.
+  Kinds: daily / weekdays / once; things: morning briefing (wttr.in weather, calendar via the app's `--calendar`,
+  Reminders due today), a mode, or a follow-up (reopens the captured URL/document/app). "I'm leaving" captures the
+  screen to `jarvis-activity.json`, ⌘S in the front app (not browsers/chat), then pauses music, mutes, locks.
+  Removing a job needs a spoken "yes, remove it" (pending in `jarvis-pending.json`). Atticus's own AI routines are untouched.
 - Name: Swift `loadPage()` and the menu's `title()` swap "Atticus"→"Jarvis" in what's shown; `say()` does it for Python text.
   Internal names (bundle id, `Atticus.app`, `~/.config/atticus`) stay Atticus on purpose.
 - Other `JARVIS:` edits: build.sh copies jarvis.py; Atticus.swift `Prefs.defaults` (wake word "Jarvis", jarvis* defaults);
@@ -77,7 +83,7 @@ That only works if our changes rarely touch the same lines as upstream's.
     - Show which brain answered.
 - [x] **Phase 2** (built 2026-11-29; waiting on Nishant's testing): personal notes ("remember my locker code is 4412" / "what's my locker code?"), stored locally;
   "add X to my tasks" → Apple Reminders; ready-made shortcuts (e.g. "study mode": close distractions, open apps, start music).
-- [ ] **Phase 3**: morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
+- [x] **Phase 3** (built 2026-11-29; waiting on Nishant's testing; needs Calendars permission for the briefing): morning briefing at a chosen time (weather, calendar, reminders); "Jarvis, I'm leaving"
   (save work, mute, lock screen); follow-ups ("remind me about this in 2 hours" brings back what I was looking at);
   "what was I doing?" after a break; easier routines.
 - [ ] **Phase 4**: saved window layouts ("save this layout as coding" / "coding layout");

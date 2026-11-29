@@ -141,6 +141,8 @@ def install(g):
     fast.__wrapped__ = original_fast   # modes run their steps through Atticus's own instant commands
 
     g.update(client=client, ask_route=ask_route, run=run, fast=fast, say=say)
+    if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
+        fire(sys.argv[2]); sys.exit(0)
     # Attributes Atticus reads from these functions (run.ok, fast.cmds, ...) keep working on the wrappers.
     for wrapper, original in ((run, original_run), (fast, original_fast)):
         wrapper.__dict__.update(original.__dict__)
@@ -278,6 +280,405 @@ def personal(text):
         if name in found:
             if live: return None
             return run_mode(name, found[name])
+    return phase3(t, live)
+
+
+# --- Phase 3: scheduler, morning briefing, "I'm leaving", "what was I doing?", follow-ups, easy routines ----------
+# Jarvis jobs are macOS launchd timers that run `atticus.py --jarvis-fire <id>`: no AI, $0 while waiting.
+# Results arrive as a notification and, when "Read answers aloud" is on, spoken.
+import json
+import shlex
+import subprocess
+import time
+import uuid
+
+JOBS = 'jarvis-jobs.json'
+ACTIVITY = 'jarvis-activity.json'
+PENDING = 'jarvis-pending.json'
+LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600}   # how late a missed run (Mac asleep) may still happen
+NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+       'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'fifty': 50, 'ninety': 90,
+       'a couple of': 2, 'couple of': 2, 'a few': 3, 'few': 3}
+CLOCK = r"(?:(noon|midday|midnight)|(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o'?clock)?)"
+BRIEFING = re.compile(r"(?:give me |read me |start |run |do )?(?:my |the )?(?:morning |daily )?briefing|brief me|"
+                      r"what(?:'s| is| does) my day(?: look(?:ing)?)?(?: like)?(?: today)?|how(?:'s| is) my day(?: looking)?", re.I)
+LEAVING = re.compile(r"(?:i'?m|i am)\s+(?:leaving|heading out|off|going out|out|stepping out|done for (?:now|today|the day))(?:\s+now)?|"
+                     r"(?:good ?bye|bye|see you(?: later)?)(?:\s+jarvis)?", re.I)
+WHAT_WAS = re.compile(r"what was i (?:doing|working on|looking at)(?: before)?(?: (?:my|the) break)?|where (?:was i|did i leave off)|"
+                      r"what did i leave(?: open)?|catch me up", re.I)
+TAKE_BACK = re.compile(r"take me back(?: there)?|(?:re)?open (?:it|that) (?:again|back up)|bring (?:it|that) back(?: now)?|resume (?:that|it|where i was)", re.I)
+FOLLOWUP = re.compile(r"(?:remind me (?:about|of|to look at|to come back to) (?:this|that|it)|bring (?:this|that|it) back(?: to me)?|"
+                      r"come back to (?:this|that))\s+(.+)", re.I)
+LIST_JOBS = re.compile(r"(?:list|show|tell me|what are|read)(?: me)? (?:all )?(?:my |the )?(?:jarvis )?(?:routines|schedules?|scheduled (?:things|jobs)|follow-?ups)|"
+                       r"what(?:'s| is) scheduled|what routines do i have", re.I)
+REMOVE_JOB = re.compile(r"(?:cancel|remove|delete|stop|turn off|unschedule)\s+(?:my |the )?(.+?)(?:\s+(?:routine|schedule|follow-?up|reminder))?", re.I)
+YES_REMOVE = re.compile(r"yes(?:,)?(?:\s+(?:please|remove it|cancel it|delete it|do it|go ahead))*|remove it|cancel it|go ahead", re.I)
+DAYS = re.compile(r"\b(?:every ?day|daily|each day|every (?:morning|evening|night)|(?:every |on )?weekdays|every weekday|on week ?days)\b", re.I)
+SKIP_SAVE = {'Finder', 'Arc', 'Google Chrome', 'Safari', 'Orion', 'Firefox', 'Brave Browser', 'Microsoft Edge', 'WhatsApp', 'Telegram',
+             'Messages', 'Spotify', 'Music', 'Terminal', 'iTerm2', 'Claude', 'ChatGPT', 'Mail', 'System Settings', 'Atticus', 'Jarvis'}
+CHROMIUM = ('Google Chrome', 'Arc', 'Brave Browser', 'Microsoft Edge', 'Chromium', 'Vivaldi', 'Opera')
+
+
+def _now():
+    return time.time()
+
+
+def clock_of(groups):
+    """(hour, minute) from CLOCK's four groups, or None. With no am/pm: 1-6 means PM, 7-12 as said."""
+    word, hour, minute, ampm = groups
+    if word:
+        return (0, 0) if word.lower() == 'midnight' else (12, 0)
+    if not hour: return None
+    h, mi, ap = int(hour), int(minute or 0), (ampm or '').lower().replace('.', '')
+    if mi > 59 or h > 23: return None
+    if ap.startswith('p') and h < 12: h += 12
+    elif ap.startswith('a') and h == 12: h = 0
+    elif not ap.startswith(('a', 'p')) and 1 <= h <= 6: h += 12
+    return h, mi
+
+
+def fmt_clock(h, m):
+    return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def next_at(h, m, now=None, tomorrow=False):
+    now = _now() if now is None else now
+    t = time.localtime(now)
+    due = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + (1 if tomorrow else 0), h, m, 0, 0, 0, -1))
+    return due if due > now else time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, h, m, 0, 0, 0, -1))
+
+
+def parse_when(words, now=None):
+    """A follow-up time: "in 2 hours", "in half an hour", "at 5", "tomorrow", "tomorrow at 8 pm", "tonight". None if unclear."""
+    now = _now() if now is None else now
+    w = ' '.join(words.lower().replace('-', ' ').split()).rstrip('.?!')
+    if re.fullmatch(r"in (?:half an hour|30 min(?:ute)?s?)", w): return now + 1800
+    m = re.fullmatch(r"in (\d+|" + '|'.join(sorted(NUM, key=len, reverse=True)) + r")\s*(?:(and a half)\s+)?(min(?:ute)?s?|h(?:ou)?rs?|hours?)(?: and a half)?", w)
+    if m:
+        n = float(m[1]) if m[1].isdigit() else NUM[m[1]]
+        if m[2] or w.endswith('and a half'): n += .5
+        return now + n * (60 if m[3].startswith('m') else 3600)
+    m = re.fullmatch(r"(tomorrow|tonight|this evening|later today)?(?:\s*(?:morning|afternoon|evening))?\s*(?:at\s+" + CLOCK + r")?", w)
+    if m and (m[1] or m[3] or m[2]):
+        clock = clock_of(m.groups()[1:5]) if (m[2] or m[3]) else None
+        if m[1] == 'tomorrow': h, mi = clock or ((14, 0) if 'afternoon' in w else (19, 0) if 'evening' in w else (9, 0)); return next_at(h, mi, now, tomorrow=True)
+        if m[1] in ('tonight', 'this evening') and not clock: return next_at(20 if m[1] == 'tonight' else 18, 0, now)
+        if clock: return next_at(*clock, now)
+    return None
+
+
+# --- jobs -------------------------------------------------------------------------------------------------
+def jobs():
+    rows = _load(JOBS, [])
+    return [r for r in rows if isinstance(r, dict) and re.fullmatch(r'[a-f0-9]{12}', str(r.get('id', '')))]
+
+
+def job_label(row):
+    what = {'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
+    if row['kind'] == 'once':
+        return f"{time.strftime('%a %b %d at ', time.localtime(row['at']))}{fmt_clock(*time.localtime(row['at'])[3:5])}: {what}"
+    return f"{'Weekdays' if row['kind'] == 'weekdays' else 'Every day'} at {fmt_clock(row['h'], row['m'])}: {what}"
+
+
+def job_plist(identifier):
+    root = os.path.join(A['DIR'], 'launchagents') if os.environ.get('ATTICUS_DIR') else os.path.join(A['HOME'], 'Library', 'LaunchAgents')
+    return os.path.join(root, f'com.jarvis.job.{identifier}.plist')
+
+
+def install_job(row):
+    import plistlib
+    path = job_plist(row['id']); os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    job = {'Label': f"com.jarvis.job.{row['id']}", 'ProgramArguments': [sys.executable, A['ME'], '--jarvis-fire', row['id']],
+           'ProcessType': 'Interactive', 'StandardOutPath': '/dev/null', 'StandardErrorPath': os.path.join(A['DIR'], 'jarvis-jobs.err')}
+    if row['kind'] == 'once':
+        t = time.localtime(row['at']); job['StartCalendarInterval'] = {'Month': t.tm_mon, 'Day': t.tm_mday, 'Hour': t.tm_hour, 'Minute': t.tm_min}
+    elif row['kind'] == 'weekdays':
+        job['StartCalendarInterval'] = [{'Weekday': d, 'Hour': row['h'], 'Minute': row['m']} for d in range(1, 6)]
+    else:
+        job['StartCalendarInterval'] = {'Hour': row['h'], 'Minute': row['m']}
+    with open(path + '.tmp', 'wb') as f: plistlib.dump(job, f)
+    os.chmod(path + '.tmp', 0o600); os.replace(path + '.tmp', path)
+    if not os.environ.get('ATTICUS_DIR'):
+        target = f'gui/{os.getuid()}'
+        subprocess.run(['/bin/launchctl', 'bootout', target, path], capture_output=True)
+        if subprocess.run(['/bin/launchctl', 'bootstrap', target, path], capture_output=True).returncode:
+            time.sleep(.3)
+            if subprocess.run(['/bin/launchctl', 'bootstrap', target, path], capture_output=True).returncode:
+                os.remove(path); raise OSError('macOS would not accept the timer')
+
+
+def add_job(row):
+    row = {'id': uuid.uuid4().hex[:12], 'created': _now(), **row}
+    rows = jobs()
+    if row['do'] == 'briefing' and row['kind'] != 'once':   # one morning briefing: a new time replaces the old one
+        for old in [r for r in rows if r['do'] == 'briefing' and r['kind'] != 'once']: remove_job(old['id']); rows = jobs()
+    _save(JOBS, rows + [row])
+    try: install_job(row)
+    except Exception:
+        _save(JOBS, [r for r in jobs() if r['id'] != row['id']]); raise
+    return row
+
+
+def remove_job(identifier):
+    _save(JOBS, [r for r in jobs() if r['id'] != identifier])
+    path = job_plist(identifier)
+    if os.path.exists(path):
+        os.remove(path)
+        if not os.environ.get('ATTICUS_DIR'):   # last: unloading the job that is running stops this process
+            subprocess.run(['/bin/launchctl', 'bootout', f'gui/{os.getuid()}/com.jarvis.job.{identifier}'], capture_output=True)
+
+
+def due_late(row, now=None):
+    """Seconds since this run was due (None: not due, e.g. a weekend for a weekday job)."""
+    now = _now() if now is None else now
+    if row['kind'] == 'once': return now - row['at'] if now >= row['at'] - 90 else None
+    t = time.localtime(now)
+    due = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, row['h'], row['m'], 0, 0, 0, -1))
+    if due > now + 90: due = time.mktime((t.tm_year, t.tm_mon, t.tm_mday - 1, row['h'], row['m'], 0, 0, 0, -1))
+    if row['kind'] == 'weekdays' and time.localtime(due).tm_wday >= 5: return None
+    return max(0, now - due)
+
+
+def fire(identifier, now=None):
+    row = next((r for r in jobs() if r['id'] == identifier), None)
+    if not row: return None
+    now = _now() if now is None else now
+    late = due_late(row, now)
+    slot = time.strftime('%Y-%m-%d', time.localtime(now - (late or 0)))
+    if late is None or late > LATE[row['do']] or row.get('last') == slot or A['pref']('paused', False):
+        if row['kind'] == 'once' and late is not None: remove_job(identifier)
+        return None
+    if row['kind'] != 'once':
+        _save(JOBS, [{**r, 'last': slot} if r['id'] == identifier else r for r in jobs()])
+    if row['do'] == 'briefing':
+        title, text = 'Morning briefing', briefing(now)
+    elif row['do'] == 'mode':
+        title, text = row['mode'][0].upper() + row['mode'][1:], run_mode(row['mode'], modes().get(row['mode'], []))
+    else:
+        snap = row.get('snap', {})
+        reopen(snap)
+        title, text = 'Follow-up', f"You asked me to bring this back: {snap.get('title') or snap.get('app') or 'what you were looking at'}."
+    deliver(title, text)
+    if row['kind'] == 'once': remove_job(identifier)
+    return text
+
+
+def deliver(title, text):
+    A['osa']('on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"\nend run', 'Jarvis · ' + title, text[:240])
+    if A['pref']('speak', True):
+        spoken = re.sub(r'[*_`#]', '', text)
+        subprocess.run(['/usr/bin/say', '-r', str(int(A['pref']('voiceRate', 196))), spoken], capture_output=True, timeout=180)
+
+
+# --- what's on screen now ---------------------------------------------------------------------------------
+def capture():
+    app, title = A['front']()
+    snap = {'t': _now(), 'app': app or '', 'title': title or ''}
+    if app in CHROMIUM or app in ('Safari', 'Orion'):
+        tab = 'active tab of front window' if app in CHROMIUM else 'current tab of front window'
+        out = A['osa'](f'tell application "{A["osa_quote"](app)}" to get {{URL, title}} of {tab}', timeout=5)
+        if out.startswith(('http://', 'https://')):
+            url, _, page = out.partition(', ')
+            snap.update(url=url, title=page or title)
+    elif app:
+        doc = A['osa'](f'tell application "System Events" to tell process "{A["osa_quote"](app)}" to get value of attribute "AXDocument" of front window', timeout=5)
+        if doc.startswith('file://'): snap['doc'] = doc
+    return snap
+
+
+def remember_activity(snap):
+    if not snap.get('app') or snap['app'] in ('Atticus', 'Jarvis'): return
+    _save(ACTIVITY, (_load(ACTIVITY, []) + [snap])[-30:])
+
+
+def reopen(snap):
+    target = snap.get('url') or snap.get('doc')
+    if target and snap.get('app'): subprocess.run(['/usr/bin/open', '-a', snap['app'], target], capture_output=True, timeout=20)
+    elif target: subprocess.run(['/usr/bin/open', target], capture_output=True, timeout=20)
+    elif snap.get('app'): subprocess.run(['/usr/bin/open', '-a', snap['app']], capture_output=True, timeout=20)
+
+
+def ago(seconds):
+    minutes = int(seconds // 60)
+    if minutes < 1: return 'just now'
+    if minutes < 60: return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+    hours = minutes // 60
+    if hours < 24: return f"about {hours} hour{'s' if hours != 1 else ''} ago"
+    return f"{hours // 24} day{'s' if hours >= 48 else ''} ago"
+
+
+def describe(snap):
+    where = snap.get('title') or 'a window'
+    return f"in {snap['app']}" + (f", on “{where}”" if where and where != snap['app'] else '')
+
+
+# --- morning briefing -------------------------------------------------------------------------------------
+def weather():
+    import urllib.request
+    try:
+        req = urllib.request.Request('https://wttr.in/?format=j1', headers={'User-Agent': 'curl/8'})
+        with urllib.request.urlopen(req, timeout=6) as r: d = json.load(r)
+        now, today = d['current_condition'][0], d['weather'][0]
+        country = d.get('nearest_area', [{}])[0].get('country', [{}])[0].get('value', '')
+        f = country in ('United States of America', 'United States', 'Liberia', 'Myanmar')
+        unit = 'F' if f else 'C'
+        rain = max((int(h.get('chanceofrain', 0)) for h in today.get('hourly', [])), default=0)
+        text = (f"It's {now['temp_' + unit]}°{unit} and {now['weatherDesc'][0]['value'].strip().lower()}, "
+                f"high {today['maxtemp' + unit]}°, low {today['mintemp' + unit]}°")
+        return text + (f", with a {rain}% chance of rain." if rain >= 30 else '.')
+    except Exception:
+        return 'I couldn\'t reach the weather service.'
+
+
+def calendar_today(now=None):
+    from datetime import datetime, timedelta
+    now = datetime.fromtimestamp(_now() if now is None else now).astimezone()
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    try: d = A['calendar_backend']({'action': 'list', 'from': now.isoformat(), 'to': end.isoformat()})
+    except Exception: return 'I couldn\'t read your calendar.'
+    if d.get('need'): return 'I can\'t see your calendar yet: allow Calendars for Jarvis in System Settings → Privacy & Security.'
+    events = sorted((e for e in d.get('events', []) if isinstance(e, dict)), key=lambda e: e.get('start', ''))
+    if not events: return 'Your calendar is clear for the rest of today.'
+    def when(e):
+        if e.get('allDay'): return 'all day'
+        try: s = datetime.fromisoformat(e['start'].replace('Z', '+00:00')).astimezone(); return fmt_clock(s.hour, s.minute)
+        except (KeyError, ValueError): return ''
+    items = [f"{e.get('title') or 'an event'} {('at ' + when(e)) if when(e) != 'all day' else '(all day)'}".strip() for e in events[:5]]
+    more = f", and {len(events) - 5} more" if len(events) > 5 else ''
+    return f"Today you have {len(events)} event{'s' if len(events) != 1 else ''}: " + '; '.join(items) + more + '.'
+
+
+def reminders_today():
+    out = A['osa']('set n to (current date)\nset time of n to 86399\nset r to ""\ntell application "Reminders"\n'
+                   'repeat with x in (reminders whose completed is false and due date ≤ n)\nset r to r & name of x & linefeed\nend repeat\nend tell\nreturn r', timeout=20)
+    names = [x.strip() for x in out.splitlines() if x.strip()]
+    if not names: return 'No tasks are due today.'
+    shown = ', '.join(names[:5]) + (f", and {len(names) - 5} more" if len(names) > 5 else '')
+    return f"{len(names)} task{'s are' if len(names) != 1 else ' is'} due: {shown}."
+
+
+def briefing(now=None):
+    hour = time.localtime(_now() if now is None else now).tm_hour
+    hello = 'Good morning, sir.' if hour < 12 else 'Good afternoon, sir.' if hour < 18 else 'Good evening, sir.'
+    return ' '.join([hello, weather(), calendar_today(now), reminders_today()])
+
+
+# --- voice ------------------------------------------------------------------------------------------------
+def schedule_words(t):
+    """("every day" / "weekdays" / None, (h, m) or None, the rest of the words) for a routine-like sentence."""
+    days = DAYS.search(t)
+    kind = None if not days else 'weekdays' if 'week' in days[0].lower() else 'daily'
+    rest = DAYS.sub(' ', t) if days else t
+    at = re.search(r"\b(?:at|for|to)\s+" + CLOCK + r"(?=\W|$)", rest, re.I) or re.search(r"\b(\d{1,2}[:.]\d{2}\s*(?:a\.?m\.?|p\.?m\.?)?|\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?))(?=\W|$)", rest, re.I)
+    clock = None
+    if at:
+        clock = clock_of(at.groups()[:4]) if at.re.pattern.startswith(r"\b(?:at") else clock_of(re.fullmatch(CLOCK, at[1].strip(), re.I).groups())
+        rest = rest[:at.start()] + ' ' + rest[at.end():]
+    if days and days[0].lower().endswith(('evening', 'night')) and clock and clock[0] < 12: clock = (clock[0] + 12, clock[1])
+    rest = re.sub(r"^(?:(?:please|and|then|do|run|start|set|schedule|put on|turn on|me)\b[\s,]*)+|[\s,]+$", '', ' '.join(rest.replace(',', ' ').split()), flags=re.I)
+    return kind, clock, rest
+
+
+def what_to_schedule(words):
+    w = re.sub(r"^(?:my|the|a)\s+", '', words.strip(), flags=re.I)
+    if BRIEFING.fullmatch(w) or re.fullmatch(r"(?:set|schedule)?\s*(?:my |the )?(?:morning |daily )?briefing", w, re.I): return {'do': 'briefing'}
+    name = _key(re.sub(r"^(?:start|turn on|enter|begin)\s+", '', w, flags=re.I))
+    if name.endswith(' mode') and name in modes(): return {'do': 'mode', 'mode': name}
+    return None
+
+
+def phase3(t, live):
+    # yes to a pending removal
+    pending = _load(PENDING, {})
+    if pending.get('id') and _now() - pending.get('t', 0) < 120 and YES_REMOVE.fullmatch(t):
+        if live: return None
+        _save(PENDING, {})
+        row = next((r for r in jobs() if r['id'] == pending['id']), None)
+        if not row: return 'That one is already gone.'
+        remove_job(row['id']); A['fast'].cmds = []
+        return f"Removed: {job_label(row)}."
+
+    if BRIEFING.fullmatch(t):
+        if live: return None
+        A['fast'].cmds = []
+        return briefing()
+
+    if LEAVING.fullmatch(t):
+        if live: return None
+        snap = capture(); remember_activity(snap)
+        saved = ''
+        if snap['app'] and snap['app'] not in SKIP_SAVE:
+            A['osa'](f'tell application "System Events" to tell process "{A["osa_quote"](snap["app"])}" to if frontmost then keystroke "s" using command down', timeout=5)
+            saved = f"Saved your work in {snap['app']}, "
+        # after the reply is spoken: pause music, mute, lock (Control-Command-Q)
+        later = ('sleep 6; osascript -e \'repeat with a in {"Spotify", "Music"}\' -e \'if application a is running then tell application a to pause\' -e \'end repeat\'; '
+                 'osascript -e \'set volume with output muted\'; '
+                 'osascript -e \'tell application "System Events" to keystroke "q" using {control down, command down}\'')
+        subprocess.Popen(['/bin/sh', '-c', later], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        A['fast'].cmds = []
+        return f"Very well, sir. {saved or ''}{'m' if saved else 'M'}uting and locking the screen in a few seconds. I'll remember where you were."
+
+    if WHAT_WAS.fullmatch(t):
+        A['fast'].cmds = []
+        log = _load(ACTIVITY, [])
+        if log:
+            snap = log[-1]
+            return f"{ago(_now() - snap['t'])[0].upper() + ago(_now() - snap['t'])[1:]} you were {describe(snap)}. Say “take me back” to reopen it."
+        turns = [r for r in A['recent']() if r.get('q')] if callable(A.get('recent')) else []
+        if turns:
+            return f"I didn't note what you were doing, but your last request to me, {ago(_now() - turns[-1]['t'])}, was: “{turns[-1]['q']}”."
+        return 'I have no record of that yet. Next time, say “I\'m leaving” before a break and I\'ll remember.'
+
+    if TAKE_BACK.fullmatch(t):
+        log = _load(ACTIVITY, [])
+        if not log: return None
+        if live: return None
+        reopen(log[-1]); A['fast'].cmds = []
+        return f"Reopening {describe(log[-1])[3:]}."
+
+    m = FOLLOWUP.fullmatch(t)
+    if m:
+        due = parse_when(m[1])
+        if not due: return None
+        if live: return None
+        snap = capture()
+        if not snap['app'] or snap['app'] in ('Atticus', 'Jarvis'): return 'I can\'t tell what “this” is. Bring the window to the front and ask again.'
+        remember_activity(snap)
+        row = add_job({'kind': 'once', 'at': due, 'do': 'followup', 'snap': snap}); A['fast'].cmds = []
+        day = '' if time.localtime(due).tm_yday == time.localtime(_now()).tm_yday else time.strftime(' on %A', time.localtime(due))
+        return f"Very well. I'll bring back {describe(snap)[3:]} at {fmt_clock(*time.localtime(due)[3:5])}{day}."
+
+    if LIST_JOBS.fullmatch(t):
+        A['fast'].cmds = []
+        rows = jobs()
+        others = len(A['routines']()) if callable(A.get('routines')) else 0
+        tail = f" You also have {others} AI routine{'s' if others != 1 else ''} in Settings → General." if others else ''
+        if not rows: return 'Nothing is scheduled.' + tail
+        return 'Scheduled: ' + ' '.join(f"{i}. {job_label(r)}." for i, r in enumerate(rows, 1)) + tail
+
+    m = REMOVE_JOB.fullmatch(t)
+    if m and jobs():
+        words = _key(m[1]); rows = jobs()
+        numbered = re.fullmatch(r"(?:number |routine )?(\d+)", words)
+        hits = [rows[int(numbered[1]) - 1]] if numbered and 0 < int(numbered[1]) <= len(rows) else \
+               [r for r in rows if set(words.split()) - {'my', 'the', 'routine'} <= set(_key(job_label(r)).split())]
+        if len(hits) == 1:
+            if live: return None
+            _save(PENDING, {'id': hits[0]['id'], 't': _now()}); A['fast'].cmds = []
+            return f"Remove “{job_label(hits[0])}”? Say “yes, remove it” to confirm."
+        if len(hits) > 1:
+            return 'Which one? ' + ' '.join(f"{rows.index(r) + 1}. {job_label(r)}." for r in hits) + ' Say “cancel routine” and its number.'
+
+    kind, clock, rest = schedule_words(t)
+    if clock and rest:
+        thing = what_to_schedule(rest)
+        if thing:
+            if live: return None
+            h, mi = clock
+            if thing['do'] == 'briefing' and not kind and not re.search(r"\b(?:today|tomorrow|tonight|once)\b", t, re.I): kind = 'daily'
+            row = add_job({**thing, 'kind': kind, 'h': h, 'm': mi} if kind else {**thing, 'kind': 'once', 'at': next_at(h, mi)})
+            A['fast'].cmds = []
+            return f"Done. {job_label(row)}. Say “list my routines” to see them all."
     return None
 
 __all__ = ['install']
