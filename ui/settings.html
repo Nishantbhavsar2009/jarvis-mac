@@ -434,6 +434,14 @@
     <div class="group">
       <div class="row"><div class="t"><b>AI provider</b><span id="clientwhy"></span></div><div class="seg" data-k="client"><button data-v="claude">Claude</button><button data-v="devin">Devin</button><button data-v="pi">Pi</button></div></div>
     </div>
+    <!-- JARVIS: tasks and reminders (jarvis/destinations.py, jarvis/reminders.py) -->
+    <h3>Jarvis tasks and reminders</h3>
+    <div class="group">
+      <div class="row"><div class="t"><b>New tasks go to</b><span>Or say “… to Things” / “… to Reminders” for one task.</span></div><div class="seg" data-k="jarvisTaskDestination" data-jarvis><button data-v="reminders">Reminders</button><button data-v="things">Things</button></div></div>
+      <div class="row"><div class="t"><b>Speak reminders</b><span>Off: a notification only.</span></div><label class="sw"><input type="checkbox" data-k="jarvisReminderSpeak" aria-label="Speak reminders"></label></div>
+      <div class="row"><div class="t"><b>Reminders can bring windows forward</b><span>Off: they never switch what you're looking at.</span></div><label class="sw"><input type="checkbox" data-k="jarvisReminderFocus" aria-label="Reminders can bring windows forward"></label></div>
+      <div class="row"><div class="t"><b>Tasks in the morning briefing</b></div><label class="sw"><input type="checkbox" data-k="jarvisBriefingTasks" aria-label="Tasks in the morning briefing"></label></div>
+    </div>
     <!-- JARVIS: two brains (logic in jarvis.py). Codex = Pi on the ChatGPT plan. -->
     <h3>Jarvis brains</h3>
     <div class="group">

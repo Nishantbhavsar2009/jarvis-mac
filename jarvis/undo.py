@@ -98,6 +98,17 @@ def undo(row):
     elif kind == 'knowledge_edit':
         from . import knowledge
         knowledge.update_text(d['id'], d['text']); said = f"Changed it back to “{d['text'][:60]}”."
+    elif kind == 'trigger_add':
+        from . import reminders
+        reminders.save_triggers([t for t in reminders.triggers() if t['id'] != d['id']]); said = 'Cancelled that reminder.'
+    elif kind == 'reminder_done':
+        out = j.A['osa']('on run argv\ntell application "Reminders" to set completed of (first reminder whose id is item 1 of argv) to false\nreturn "ok"\nend run', d['id'], timeout=15)
+        if out != 'ok': return f"I couldn't reopen “{d['name']}” in Reminders."
+        said = f"“{d['name']}” is open again."
+    elif kind == 'things_done':
+        out = j.A['osa']('on run argv\ntell application "Things3" to set status of (first to do whose name is item 1 of argv) to open\nreturn "ok"\nend run', d['name'], timeout=15)
+        if out != 'ok': return f"I couldn't reopen “{d['name']}” in Things."
+        said = f"“{d['name']}” is open again in Things."
     elif kind == 'pref':
         print(f"⚙ {d['key']} {d['previous']}", flush=True); j.A['save_pref'](d['key'], d['previous'])
         said = 'Put that setting back.'

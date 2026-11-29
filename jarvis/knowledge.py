@@ -211,7 +211,7 @@ def ago(t):
 
 
 # --- capture ----------------------------------------------------------------------------------------------
-def store(kind, text, original, source=None, project='', dest_override=None):
+def store(kind, text, original, source=None, project='', dest_override=None, **options):
     """Save one capture; tasks go to their destination. Returns the reply."""
     from . import destinations, undo
     j = _j()
@@ -227,15 +227,16 @@ def store(kind, text, original, source=None, project='', dest_override=None):
     if same: return f"You already saved that {ago(same['created'])}: “{same['text']}”."
     if kind == 'task':
         dest = dest_override if dest_override and 'add' in dest_override.supports else destinations.default_task()
-        ok, ext = dest.add(text)
+        ok, ext = dest.add(text, **options)
         if not ok:
             row = add_item('inbox', text, original, source, project, dest='local')
             undo.record(f'saved “{text[:40]}” to your inbox', 'knowledge_add', {'id': row})
             return f"{ext} I kept “{text}” in your Jarvis inbox instead."
-        row = add_item('task', text, original, source, project, dest=dest.name, ext_id=ext)
+        row = add_item('task', text, original, source, project or options.get('list', ''), dest=dest.name, ext_id=ext)
         undo.record(f'added “{text}” to your tasks', 'task_add' if dest.name == 'reminders' else 'knowledge_add', {'id': ext, 'name': text} if dest.name == 'reminders' else {'id': row})
         j.A['fast'].cmds = []
-        return f"Added “{text}” to your tasks in {dest.label}."
+        where = f" ({options['list']}" + (f", {options['when']})" if options.get('when') else ')') if options.get('list') else f" ({options['when']})" if options.get('when') else ''
+        return f"Added “{text}” to your tasks in {dest.label}{where}."
     row = add_item(kind, text, original, source, project)
     undo.record(f'saved a {kind if kind != "inbox" else "note"}: “{text[:40]}”', 'knowledge_add', {'id': row})
     label = {'idea': 'idea', 'decision': 'decision', 'reference': 'link', 'research': 'research topic', 'event': 'event note', 'inbox': 'note in your inbox'}[kind]

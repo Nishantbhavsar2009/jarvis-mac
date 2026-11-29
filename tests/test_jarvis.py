@@ -182,7 +182,7 @@ class JarvisTests(unittest.TestCase):
         def osa(script, *args, timeout=60):
             osa_calls.append((script, args))
             if 'URL, title' in script: return 'https://docs.google.com/d/1, Physics notes'
-            if 'Reminders' in script and 'due date' in script: return 'Pay rent\nCall mom\n'
+            if 'Reminders' in script and 'due date' in script: return 'Pay rent\t2026-11-30T09:00:00\nCall mom\t2026-11-29T18:00:00\nLater thing\t2099-01-01T09:00:00\n'
             if 'AXFocusedUIElement' in script: return self.composer
             if 'get volume settings' in script: return f'{self.volume[0]},{str(self.volume[1]).lower()}'
             if 'set volume output volume' in script: self.volume = (int(script.split('volume ')[2].split()[0]), self.volume[1])
@@ -895,6 +895,130 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('we could add a calendar view. open safari. maybe a dark theme too.', jarvis._turn['extra'])
         self.assertIn('Do not add or create anything', jarvis._turn['extra'])
         self.assertEqual(k.recent('scratchpad')[0]['original'], 'we could add a calendar view. open safari. maybe a dark theme too.')
+
+    # --- Phase 9 -------------------------------------------------------------------------
+    def calendar_env(self, events=None, need=False):
+        import datetime as dt
+        self.phase3_env()
+        tz = dt.datetime.now().astimezone().tzinfo
+        now = dt.datetime(2026, 11, 30, 10, 0, tzinfo=tz)   # a Monday
+        at = lambda d, h, m=0: dt.datetime(2026, 11, 30 + d, h, m, tzinfo=tz) if 30 + d <= 30 else dt.datetime(2026, 12, d, h, m, tzinfo=tz)
+        evs = events if events is not None else [
+            ('Lab', at(0, 14), at(0, 16)), ('Physics lecture', at(0, 11), at(0, 12)), ('Study group', at(0, 15), at(0, 17)),
+            ('Dentist', at(1, 9), at(1, 10)), ('Club', at(1, 13), at(1, 18)), ('Football', at(5, 10), at(5, 20))]
+        self.added = []
+        def backend(data):
+            if need: return {'need': 'calendar'}
+            if data['action'] == 'add': self.added.append(data); return {'ok': True}
+            lo, hi = dt.datetime.fromisoformat(data['from']), dt.datetime.fromisoformat(data['to'])
+            q = data.get('query', '').lower()
+            return {'events': [{'title': t, 'start': a.isoformat(), 'end': b.isoformat(), 'allDay': False} for t, a, b in evs
+                               if b > lo and a < hi and q in t.lower()]}
+        for p in (patch.object(self.a, 'calendar_backend', side_effect=backend), patch.object(jarvis.agenda, '_now', return_value=now)):
+            p.start(); self.addCleanup(p.stop)
+        return now
+
+    def test_schedule_next_event_conflicts_and_busy(self):
+        self.calendar_env()
+        f = self.a.fast
+        self.assertEqual(f("what's on my calendar today?"), 'Today: Physics lecture at 11 AM; Lab at 2 PM; Study group at 3 PM.')
+        self.assertEqual(f("what's my next event?"), 'Your next event is Physics lecture, today at 11 AM, in 1 hour.')
+        self.assertEqual(f('do I have any conflicting events?'), 'Overlaps: Lab and Study group on today (3–4 PM).')
+        self.assertIn('4 hours booked out of 14 hours today', f('how busy am I today?'))
+        self.assertEqual(self.calls, [])
+
+    def test_free_time_and_finding_slots(self):
+        self.calendar_env()
+        self.assertEqual(self.a.fast('when am I free tomorrow?'), 'Free tomorrow 8–9 AM; tomorrow 10 AM–1 PM; tomorrow 6–10 PM.')
+        reply = self.a.fast('find me two free hours this weekend')
+        self.assertTrue(reply.startswith('First 2 hours free: Saturday 8–10 AM'), reply)
+        self.assertIn('Say “book it”', reply)
+        self.assertEqual(self.a.fast('book it')[:12], 'Added “Busy”')
+
+    def test_adding_events_is_previewed_and_confirmed(self):
+        self.calendar_env()
+        self.assertEqual(self.a.fast('add a two-hour study session tomorrow afternoon'), "I couldn't find 2 hours free tomorrow afternoon.")   # only 12-1 is free
+        reply = self.a.fast('add a two-hour study session tomorrow morning')
+        self.assertEqual(reply, 'Add “Study” tomorrow 10 AM–12 PM? Say “yes” to add it.')
+        self.assertEqual(self.added, [])                                  # nothing until yes
+        self.a.fast('yes')
+        self.assertEqual(len(self.added), 1); self.assertEqual(self.added[0]['title'], 'Study')
+        reply = self.a.fast('schedule a 1 hour focus block today at 3pm')
+        self.assertIn('It overlaps', reply)                               # clashes are named before you agree
+        self.assertIn("can't undo that", self.a.fast('undo'))           # never deletes events by itself
+
+    def test_focus_suggestion_and_calendar_search(self):
+        self.calendar_env()
+        self.assertIn('longest free stretch is today 5–10 PM', self.a.fast('suggest a focus session today'))
+        self.assertIn('Next: Dentist on Tue Dec 1', self.a.fast('search my calendar for dentist'))
+
+    def test_missing_calendar_permission_is_explained(self):
+        self.calendar_env(need=True)
+        self.assertIn('Privacy & Security → Calendars', self.a.fast('when am I free tomorrow?'))
+
+    def test_app_project_and_unlock_reminders(self):
+        self.phase3_env()
+        from jarvis import reminders
+        titles = {'Arc': 'Daily news', 'Pages': 'Admissions essay — Pages', 'Safari': 'Visa', '': ''}
+        front = patch.object(self.a, 'front', side_effect=lambda: (self.current, titles[self.current])); front.start(); self.addCleanup(front.stop)
+        self.current = ''
+        with patch.object(self.a, 'app_named', side_effect=lambda w: w.strip().title(), create=True):
+            self.assertEqual(self.a.fast('remind me to check the visa form when I open Safari'), "I'll remind you to check the visa form when you open Safari.")
+        self.assertEqual(self.a.fast('remind me to update the budget when I get back to admissions essay'), "I'll remind you to update the budget when you're back on admissions essay (a window with that name).")
+        self.assertEqual(self.a.fast('remind me to drink water next time I use my Mac'), "I'll remind you to drink water next time you unlock your Mac.")
+        index = json.loads((Path(self.root.name) / 'jarvis-triggers-index.json').read_text())
+        self.assertEqual(index, {'apps': ['safari'], 'projects': True, 'unlock': True})
+        with patch.object(jarvis, 'deliver') as deliver:
+            self.current = 'Arc'; reminders.fire_event('app', 'Arc'); deliver.assert_not_called()
+            self.current = 'Pages'; reminders.fire_event('app', 'Pages')   # front window title has the project name
+            self.current = 'Safari'; reminders.fire_event('app', 'Safari'); reminders.fire_event('app', 'Safari')
+            reminders.fire_event('unlock')
+        self.assertEqual([c.args[1] for c in deliver.call_args_list], ['Update the budget.', 'Check the visa form.', 'Drink water.'])
+        self.assertEqual(reminders.triggers(), [])                        # each fires once
+
+    def test_reminders_respect_privacy_and_focus_settings(self):
+        self.phase3_env()
+        from jarvis import reminders
+        self.prefs({'client': 'pi', 'jarvisPrivacy': True})
+        with patch.object(jarvis, 'deliver') as speak:
+            reminders.deliver('Reminder', 'Stretch.')
+        speak.assert_not_called()                                          # privacy: a silent notification only
+
+    def test_recurring_location_and_reminder_lists(self):
+        now, osa_calls = self.phase3_env()
+        self.assertEqual(self.a.fast('remind me to take vitamins every day at 8am'), 'Done. Every day at 8:00 AM: remind you to take vitamins.')
+        self.assertEqual(self.a.fast('every monday at 9 remind me to plan the week'), 'Done. Every Monday at 9:00 AM: remind you to plan the week.')
+        weekly = [r for r in jarvis.jobs() if r['kind'] == 'weekly'][0]
+        self.assertEqual(weekly['wd'], 0)
+        self.assertIn("won't pretend", self.a.fast('remind me to buy milk when I get home'))
+        listing = 'Pay rent\t\nCall mom\t2026-11-30T09:00:00\n'
+        def osa(script, *args, timeout=60):
+            osa_calls.append((script, args))
+            if 'completed is false' in script and 'set completed' not in script: return listing
+            if 'set completed of r to true' in script: return 'x-apple-reminder://C1'
+            return ''
+        with patch.object(self.a, 'osa', side_effect=osa):
+            self.assertIn('Pay rent', self.a.fast('what reminders do I have?'))
+            self.assertEqual(self.a.fast('find my reminder about rent'), 'Found: Pay rent.')
+            self.assertEqual(self.a.fast('mark pay rent as done'), 'Marked “Pay rent” done.')
+
+    def test_things_add_with_project_and_when_and_default_destination(self):
+        self.phase3_env()
+        from jarvis import destinations
+        with patch.object(destinations.Things, 'installed', return_value=True):
+            reply = self.a.fast('add review application essays to my admissions project in Things for tomorrow')
+            self.assertEqual(reply, 'Added “review application essays” to your tasks in Things (admissions, tomorrow).')
+            url = [c.args[0] for c in jarvis.subprocess.run.call_args_list if c.args[0][:2] == ['/usr/bin/open', '-g']][-1][2]
+            self.assertTrue(url.startswith('things:///add?title=review%20application%20essays'))
+            self.assertIn('when=tomorrow', url); self.assertIn('list=admissions', url); self.assertIn('reveal=false', url)
+            self.assertIn('already saved', self.a.fast('add review application essays to Things'))   # no duplicates
+            reply, lines = self.output(self.a.fast, 'use Things for my tasks')
+            self.assertEqual(lines, ['⚙ jarvisTaskDestination things'])
+            self.prefs({'client': 'pi', 'jarvisTaskDestination': 'things'})
+            self.assertEqual(self.a.fast('add buy stamps to my tasks'), 'Added “buy stamps” to your tasks in Things.')   # the default now
+            with patch.object(self.a, 'osa', return_value='Essay draft, Call bank'):
+                self.assertEqual(self.a.fast('what tasks do I have today?'), 'Things today: Essay draft; Call bank.')
+                self.assertEqual(jarvis.tasks_today(), '2 tasks in Things today: Essay draft, Call bank.')
 
 
 if __name__ == '__main__':

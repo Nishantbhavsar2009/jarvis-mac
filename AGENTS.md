@@ -68,8 +68,16 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     instant commands). AI only on request (summarize/organize/extract tasks, "summarize my ideas about X") via
     `_turn['extra']` with only the relevant items. Search: FTS + Keychain note names (never values) + Spotlight
     (Documents, Desktop). Delete needs a spoken yes; edit/delete/add are undoable; export → ~/Documents/Jarvis export DATE.md.
-  - `jarvis/destinations.py` (Phase 8): task destination adapters (Reminders; Things in Phase 9; Future You = honest
-    placeholder, kept in the local inbox). Default `jarvisTaskDestination`, "… to Things/Reminders" overrides.
+  - `jarvis/destinations.py` (Phase 8/9): task destination adapters. Reminders (AppleScript), Things (add via `things:///add`
+    URL scheme in the background with list/when; Today list and complete via AppleScript), Future You = honest placeholder. Default `jarvisTaskDestination`, "… to Things/Reminders" overrides.
+  - `jarvis/agenda.py` (Phase 9): calendar via Atticus's `calendar_backend` (EventKit), fixed interval maths: schedule, free
+    slots (day window `jarvisDayStart`/`jarvisDayEnd`, default 8-22), conflicts (merged), next event, busy share, focus
+    suggestions, previewed event creation (pending `calendar-add`, spoken yes; never deletes events), search.
+  - `jarvis/reminders.py` (Phase 9): Reminders list/search/complete (bulk AppleScript ~3 s), triggers in `jarvis-triggers.json`
+    + `jarvis-triggers-index.json` (app / project-title / unlock; Swift listens to app activation and screen unlock and runs
+    `atticus.py --jarvis-trigger …` only when the index matches), recurring reminders as scheduler jobs (`do: remind`,
+    kinds daily/weekdays/weekly), honest "unsupported" for location reminders. Settings: jarvisReminderSpeak,
+    jarvisReminderFocus, jarvisBriefingTasks, jarvisTaskDestination.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -96,6 +104,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - Phase 6 Swift: `JarvisSafety.pickVoice()` sets the `voice` pref to the best installed British male voice (matched by base
   name; only while the voice is unset or Jarvis's earlier pick, `jarvisVoicePick`); one hook line adds the vocabulary to `hints`.
 - Speech benchmark: `scripts/jarvis-speech-bench.py` (never downloads; measures engines that are installed).
+- Permission guidance must name the app as System Settings shows it: use `LISTED` ("Jarvis (listed as Atticus)", the word
+  joiner keeps "Atticus" through the display-name swap).
 - Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
 - Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
   `apply()` hook, the `hints` vocabulary line and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
@@ -136,7 +146,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 7.5: Speed** (2026-11-29): local 1.3-3.7 s → 0.06-0.30 s, CPU per request 15-23 s → ~1 s. docs/jarvis-phase7.5.md.
 - [x] **Phase 8: Universal quick capture, voice scratchpad and personal knowledge** (built 2026-11-30; not yet tested by Nishant).
   Real checks: capture/search/delete/scratchpad 0.14-0.68 s, no AI.
-- [ ] Phase 9: Calendar intelligence, intelligent reminders and productivity integrations.
+- [x] **Phase 9: Calendar intelligence, intelligent reminders and Things 3** (built 2026-11-30; not yet tested by Nishant;
+  Calendars permission still needed). docs/jarvis-phase8-9.md lists test steps and unsupported features.
 - [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.
 - [ ] Phase 11: WhatsApp and email intelligence.
 - [ ] Phase 12: Intelligent file search, clipboard history and monitoring.

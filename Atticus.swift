@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -10513,9 +10513,30 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
         let p = py(["--jarvis-battery-event"]); p.standardOutput = FileHandle.nullDevice; try? p.run()
     }
 
+    // Phase 9: reminders for "when I open <app>", "when I'm back on <project>", "next time I use my Mac". Python starts only
+    // when jarvis-triggers-index.json (written by jarvis/reminders.py) says a waiting reminder could match.
+    static var lastProjectCheck = Date.distantPast
+    static func triggerIndex() -> [String: Any] {
+        let path = (Prefs.path as NSString).deletingLastPathComponent + "/jarvis-triggers-index.json"
+        return ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [String: Any]) ?? [:]
+    }
+    static func appCameForward(_ name: String) {
+        let index = triggerIndex(), apps = index["apps"] as? [String] ?? []
+        let named = apps.contains(name.lowercased())
+        guard named || (index["projects"] as? Bool == true && Date().timeIntervalSince(lastProjectCheck) > 20) else { return }
+        if !named { lastProjectCheck = Date() }
+        let p = py(["--jarvis-trigger", "app", name]); p.standardOutput = FileHandle.nullDevice; try? p.run()
+    }
+
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
         paint(); pickVoice()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
+            if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let name = app.localizedName, name != "Atticus" { appCameForward(name) }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in
+            if triggerIndex()["unlock"] as? Bool == true { let p = py(["--jarvis-trigger", "unlock"]); p.standardOutput = FileHandle.nullDevice; try? p.run() }
+        }
         if let source = IOPSNotificationCreateRunLoopSource({ _ in JarvisSafety.powerChanged() }, nil)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         }

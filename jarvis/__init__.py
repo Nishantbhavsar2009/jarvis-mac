@@ -15,6 +15,7 @@ import re
 import sys
 
 NAME = 'Jarvis'
+LISTED = 'Jarvis (listed as At\u2060ticus)'   # the word joiner keeps the real app name through the name swap in say()
 BRAINS = {'claude': 'Claude', 'pi': 'Codex'}
 PERSONA = ('You are Jarvis, the user\'s personal Mac assistant in a small box. Personality: calm, quietly witty, a little formal, '
            'like a capable butler; dry humor at most once per reply, never at the expense of clarity or brevity. '
@@ -239,6 +240,9 @@ def install(g):
     safety.install(g)   # privacy and hard rules wrap everything else
     if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
         safety.stop_local(); sys.exit(0)
+    if sys.argv[1:2] == ['--jarvis-trigger'] and len(sys.argv) in (3, 4):   # Atticus.app: an app came forward, or the Mac unlocked
+        from . import reminders
+        reminders.fire_event(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else ''); sys.exit(0)
     if sys.argv[1:] == ['--jarvis-battery-event']:   # Atticus.app saw a macOS power-source change
         from . import system
         system.battery_event(); sys.exit(0)
@@ -261,6 +265,9 @@ NOTE_FORGET = re.compile(r"(?:forget|delete|remove)\s+" + MY + r"(.+?)(?:\s+note
 NOTE_LIST = re.compile(r"(?:list|show|read)(?: me)?\s+my\s+notes|what notes do you have|what(?:'s| is) in my notes", re.I)
 TASK = re.compile(r"(?:add|put)\s+(.+?)\s+(?:to|on|in(?:to)?)\s+my\s+(?:tasks?|task list|to-?dos?|to-?do list|reminders?|reminder list)"
                   r"|(?:add|new|create)\s+(?:a\s+)?task(?:\s+to)?[:,]?\s+(.+)", re.I)
+THINGS_ADD = re.compile(r"(?:add|put|create)\s+(.+?)\s+(?:to|in|into)\s+(?:my\s+)?(?:(.+?)\s+(?:project|area|list)\s+(?:in|on)\s+)?things(?:\s*3)?"
+                        r"(?:\s+(?:for\s+)?(today|tomorrow|this evening|tonight|someday|anytime|next week))?", re.I)
+WEEKDAYS_FULL = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
 MODE = re.compile(r"(?:(?:start|begin|enter|activate|turn on|go into|switch to|time for)\s+)?(?:the\s+)?(.+?\s+mode)(?:\s+(?:on|now))?", re.I)
 DEFAULT_MODES = {
     'study mode': ['close WhatsApp', 'close Telegram', 'close Messages', 'close Arc', 'open Yab', 'open Things', 'play Deep Focus'],
@@ -390,7 +397,11 @@ def personal(text):
     except Exception: pass
     done = voice.handle(t, live)
     if done is not None: return done
-    from . import quick, system
+    from . import quick, system, agenda, reminders
+    done = reminders.handle(t, live)   # Phase 9: smart reminders, Reminders/Things lists (before notes and the scheduler)
+    if done is not None: return done
+    done = agenda.handle(t, live)      # Phase 9: calendar intelligence
+    if done is not None: return done
     done = quick.handle(t, live)    # date and time: instant
     if done is not None: return done
     done = system.handle(t, live)   # diagnostics and battery: measured locally, no AI
@@ -435,6 +446,11 @@ def personal(text):
         if not saved: return 'You have no notes yet. Say, for example, "remember my locker code is 4412".'
         return 'Your notes: ' + '; '.join(f'{k}: {v}' for k, v in sorted(saved.items())) + '.'
 
+    m = THINGS_ADD.fullmatch(t)
+    if m and not re.fullmatch(r"(?:this|that|it)", m[1].strip(), re.I):
+        if live: return None
+        from . import knowledge, destinations
+        return knowledge.store('task', m[1], t, dest_override=destinations.get('things'), list=(m[2] or '').strip(), when=(m[3] or '').lower())
     m = TASK.fullmatch(t)
     if m:
         item = (m[1] or m[2] or '').strip().strip('"\'').rstrip('.')
@@ -464,7 +480,7 @@ import uuid
 JOBS = 'jarvis-jobs.json'
 ACTIVITY = 'jarvis-activity.json'
 PENDING = 'jarvis-pending.json'
-LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600}   # how late a missed run (Mac asleep) may still happen
+LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600}   # how late a missed run (Mac asleep) may still happen
 NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
        'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'fifty': 50, 'ninety': 90,
        'a couple of': 2, 'couple of': 2, 'a few': 3, 'few': 3}
@@ -543,7 +559,10 @@ def jobs():
 
 
 def job_label(row):
-    what = {'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
+    what = {'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
+            'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
+    if row['kind'] == 'weekly':
+        return f"Every {WEEKDAYS_FULL[row['wd']].capitalize()} at {fmt_clock(row['h'], row['m'])}: {what}"
     if row['kind'] == 'once':
         return f"{time.strftime('%a %b %d at ', time.localtime(row['at']))}{fmt_clock(*time.localtime(row['at'])[3:5])}: {what}"
     return f"{'Weekdays' if row['kind'] == 'weekdays' else 'Every day'} at {fmt_clock(row['h'], row['m'])}: {what}"
@@ -563,6 +582,8 @@ def install_job(row):
         t = time.localtime(row['at']); job['StartCalendarInterval'] = {'Month': t.tm_mon, 'Day': t.tm_mday, 'Hour': t.tm_hour, 'Minute': t.tm_min}
     elif row['kind'] == 'weekdays':
         job['StartCalendarInterval'] = [{'Weekday': d, 'Hour': row['h'], 'Minute': row['m']} for d in range(1, 6)]
+    elif row['kind'] == 'weekly':   # launchd counts Sunday as 0, Python's weekday() counts Monday as 0
+        job['StartCalendarInterval'] = {'Weekday': (row['wd'] + 1) % 7, 'Hour': row['h'], 'Minute': row['m']}
     else:
         job['StartCalendarInterval'] = {'Hour': row['h'], 'Minute': row['m']}
     with open(path + '.tmp', 'wb') as f: plistlib.dump(job, f)
@@ -605,6 +626,7 @@ def due_late(row, now=None):
     due = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, row['h'], row['m'], 0, 0, 0, -1))
     if due > now + 90: due = time.mktime((t.tm_year, t.tm_mon, t.tm_mday - 1, row['h'], row['m'], 0, 0, 0, -1))
     if row['kind'] == 'weekdays' and time.localtime(due).tm_wday >= 5: return None
+    if row['kind'] == 'weekly' and time.localtime(due).tm_wday != row['wd']: return None
     return max(0, now - due)
 
 
@@ -625,6 +647,11 @@ def fire(identifier, now=None):
         title, text = 'Morning briefing', briefing(now)
     elif row['do'] == 'mode':
         title, text = row['mode'][0].upper() + row['mode'][1:], run_mode(row['mode'], modes().get(row['mode'], []))
+    elif row['do'] == 'remind':
+        from . import reminders
+        reminders.deliver('Reminder', row['text'][0].upper() + row['text'][1:] + '.')
+        if row['kind'] == 'once': remove_job(identifier)
+        return row['text']
     else:
         snap = row.get('snap', {})
         reopen(snap)
@@ -707,7 +734,7 @@ def calendar_today(now=None):
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     try: d = A['calendar_backend']({'action': 'list', 'from': now.isoformat(), 'to': end.isoformat()})
     except Exception: return 'I couldn\'t read your calendar.'
-    if d.get('need'): return 'I can\'t see your calendar yet: allow Calendars for Jarvis in System Settings → Privacy & Security.'
+    if d.get('need'): return f'I can\'t see your calendar yet: allow Calendars for {LISTED} in System Settings → Privacy & Security.'
     events = sorted((e for e in d.get('events', []) if isinstance(e, dict)), key=lambda e: e.get('start', ''))
     if not events: return 'Your calendar is clear for the rest of today.'
     def when(e):
@@ -720,9 +747,8 @@ def calendar_today(now=None):
 
 
 def reminders_today():
-    out = A['osa']('set n to (current date)\nset time of n to 86399\nset r to ""\ntell application "Reminders"\n'
-                   'repeat with x in (reminders whose completed is false and due date ≤ n)\nset r to r & name of x & linefeed\nend repeat\nend tell\nreturn r', timeout=20)
-    names = [x.strip() for x in out.splitlines() if x.strip()]
+    from . import reminders
+    names = [n for n, _ in reminders.reminders_list(due_today=True)]
     if not names: return 'No tasks are due today.'
     shown = ', '.join(names[:5]) + (f", and {len(names) - 5} more" if len(names) > 5 else '')
     return f"{len(names)} task{'s are' if len(names) != 1 else ' is'} due: {shown}."
@@ -731,7 +757,19 @@ def reminders_today():
 def briefing(now=None):
     hour = time.localtime(_now() if now is None else now).tm_hour
     hello = 'Good morning, sir.' if hour < 12 else 'Good afternoon, sir.' if hour < 18 else 'Good evening, sir.'
-    return ' '.join([hello, weather(), calendar_today(now), reminders_today()])
+    return ' '.join(x for x in [hello, weather(), calendar_today(now), tasks_today()] if x)
+
+
+def tasks_today():
+    """The briefing's task line, from the default task destination (setting jarvisBriefingTasks turns it off)."""
+    if not A['pref']('jarvisBriefingTasks', True): return ''
+    from . import destinations
+    dest = destinations.default_task()
+    if dest.name == 'things':
+        ok, items = dest.today()
+        if not ok: return items
+        return f"{len(items)} task{'s' if len(items) != 1 else ''} in Things today: {', '.join(items[:5])}." if items else 'Nothing in Things\' Today list.'
+    return reminders_today()
 
 
 # --- voice ------------------------------------------------------------------------------------------------
@@ -1106,7 +1144,7 @@ def phase4(t, live):
         name = re.sub(r"\s+layout$", '', name)
         if not name: return None
         windows = read_windows()
-        if not windows: return 'I couldn\'t see any windows. Jarvis may need Accessibility access in System Settings → Privacy & Security.'
+        if not windows: return f'I couldn\'t see any windows. {LISTED} may need Accessibility access in System Settings → Privacy & Security.'
         saved = _load(LAYOUTS, {}); previous = saved.get(name); saved[name] = windows; _save(LAYOUTS, saved); A['fast'].cmds = []
         from . import undo
         undo.record(f'saved the {name} layout', 'layout_save', {'name': name, 'previous': previous})
@@ -1150,7 +1188,7 @@ def phase4(t, live):
             if not text: continue
             people = contact_phone(name)
             if people is None:
-                return 'I couldn\'t open Contacts. Allow Jarvis to use Contacts in System Settings → Privacy & Security, or say “remember Mom\'s number is …”.'
+                return f'I couldn\'t open Contacts. Allow {LISTED} to use Contacts in System Settings → Privacy & Security, or say “remember Mom\'s number is …”.'
             if len(people) > 1:
                 return f"Which {name}? " + '; '.join(f"{n} ({p})" for n, p in people[:4]) + '. Say the full name.'
             if people:
