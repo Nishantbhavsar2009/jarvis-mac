@@ -134,6 +134,10 @@ def undo(row):
         if d.get('music'):
             j.A['osa']('repeat with a in {"Spotify", "Music"}\nif application a is running then tell application a to pause\nend repeat', timeout=5)
             said += ' Music paused.'
+    elif kind == 'home':
+        from . import home
+        try: said = home.restore(d)
+        except home.HomeError as e: return str(e)
     else:
         return "I don't know how to undo that."
     mark_undone(row)

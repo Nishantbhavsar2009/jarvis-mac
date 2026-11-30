@@ -271,6 +271,11 @@ def install(g):
     if sys.argv[1:] == ['--jarvis-battery-event']:   # Atticus.app saw a macOS power-source change
         from . import system
         system.battery_event(); sys.exit(0)
+    if sys.argv[1:] in (['--jarvis-home-login'], ['--jarvis-home-refresh']):   # Control4: login in Terminal (password hidden) / re-read the home
+        from . import home
+        if sys.argv[1] == '--jarvis-home-login': sys.exit(home.login_cli())
+        try: print(home.summary(home.discover())); sys.exit(0)
+        except home.HomeError as e: print(e); sys.exit(1)
     if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
         fire(sys.argv[2]); sys.exit(0)
     # Attributes Atticus reads from these functions (run.ok, fast.cmds, ...) keep working on the wrappers.
@@ -467,6 +472,9 @@ def personal(text):
     done = reminders.handle(t, live)   # Phase 9: smart reminders, Reminders/Things lists (before notes and the scheduler)
     if done is not None: return done
     done = agenda.handle(t, live)      # Phase 9: calendar intelligence
+    if done is not None: return done
+    from . import home
+    done = home.handle(t, live)        # Control4 lights, fans, curtains, ACs (local network, no AI)
     if done is not None: return done
     done = quick.handle(t, live)    # date and time: instant
     if done is not None: return done

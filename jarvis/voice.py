@@ -37,6 +37,10 @@ def collect():
     except Exception: pass
     words += list(j.layouts())
     words += list(j.note_index())
+    try:
+        from . import home
+        words += home.words()   # Control4 rooms and device names
+    except Exception: pass
     for row in j._load('jarvis-history.json', []):
         m = re.match(r'sent a WhatsApp to (.+)', str(row.get('what', '')))
         if m: words.append(m[1])

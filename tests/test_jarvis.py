@@ -1499,6 +1499,100 @@ class JarvisTests(unittest.TestCase):
         self.assertNotEqual(self.output(f, 'stop talking')[1][:1], ['⚙ speak false'])   # Atticus's own "stop talking" is untouched
         self.assertEqual(self.calls, [])
 
+    # Control4 (docs/jarvis-control4.md): every HTTP call is faked; the Keychain is the test file under ATTICUS_DIR.
+    def home_fake(self, director_items=(), fail_first_401=False):
+        import urllib.error
+        from jarvis import home
+        home._tok.clear()   # the in-process token cache must not leak between tests
+        sent = []
+
+        def http(method, url, body=None, token=None, local=False, timeout=8):
+            sent.append((method, url, body, token))
+            if url.endswith('/authentication/v1/rest'): return {'authToken': {'token': 'acct'}}
+            if url.endswith('/accounts'): return {'account': {'controllerCommonName': 'control4_ea3_X'}}
+            if url.endswith('/authorization'): return {'authToken': {'token': f'dir{len(sent)}', 'validSeconds': 86400}}
+            self.assertTrue(local)
+            if fail_first_401 and not any(s[3] == 'stale' and s is not sent[-1] for s in sent) and token == 'stale':
+                raise urllib.error.HTTPError(url, 401, 'expired', {}, None)
+            if url.endswith('/items'): return list(director_items)
+            if url.endswith('/categories/voice-scene'): return [{'id': 90, 'name': 'Movie', 'roomName': 'Living Room'}]
+            return {}
+        return patch.object(home, '_http', http), sent
+
+    def test_home_login_token_and_discovery(self):
+        from jarvis import home, keychain
+        with patch.dict(os.environ, {'ATTICUS_DIR': self.root.name}):
+            self.assertFalse(home.logged_in())
+            with self.assertRaises(home.HomeError): home._cloud_login()   # not set up: honest message, no network
+            keychain.set('email', 'me@example.com', home.SERVICE); keychain.set('password', 'pw', home.SERVICE)
+            items = [{'id': 8, 'type': 8, 'typeName': 'room', 'name': 'Kitchen'},
+                     {'id': 20, 'type': 7, 'name': 'Island Pendants', 'roomName': 'Kitchen', 'proxy': 'light_v2'},
+                     {'id': 21, 'type': 7, 'name': 'Front Door', 'roomName': 'Entry', 'proxy': 'lock'},
+                     {'id': 22, 'type': 7, 'name': 'Main Stat', 'roomName': 'Hall', 'proxy': 'thermostatV2'},
+                     {'id': 23, 'type': 7, 'name': 'Garage', 'roomName': 'Garage', 'proxy': 'relaysingle_garagedoor_c4'},
+                     {'id': 24, 'type': 7, 'name': 'Something', 'roomName': 'Hall'}]
+            fake, sent = self.home_fake(items)
+            with fake:
+                t1 = home.token(); self.assertEqual(home.token(), t1)                       # cached until it expires
+                self.assertEqual(sum(1 for s in sent if s[1].endswith('/authorization')), 1)
+                h = home.discover()
+            kinds = {i['name']: i['kind'] for i in h['items']}
+            self.assertEqual(kinds, {'Island Pendants': 'light', 'Front Door': 'lock', 'Main Stat': 'ac', 'Garage': 'garage', 'Movie': 'scene'})
+            self.assertEqual(h['common'], 'control4_ea3_X'); self.assertEqual(h['ip'], home.DEFAULT_IP)
+            self.assertIn('Your home:', home.summary())
+            saved = Path(self.root.name, 'jarvis-home.json').read_text()
+            self.assertNotIn('pw', saved.replace('proxy', '')); self.assertNotIn(t1, saved)   # no password or token in files
+
+    def test_home_expired_token_is_renewed_once(self):
+        from jarvis import home, keychain
+        with patch.dict(os.environ, {'ATTICUS_DIR': self.root.name}):
+            keychain.set('email', 'me@example.com', home.SERVICE); keychain.set('password', 'pw', home.SERVICE)
+            keychain.set('token', 'stale', home.SERVICE); jarvis._save(home.STATE, {'expires': time.time() + 9999})
+            fake, sent = self.home_fake(fail_first_401=True)
+            with fake: home.api('GET', '/items')
+            self.assertEqual([s[3] for s in sent if s[1].endswith('/items')][0], 'stale')
+            self.assertNotEqual(keychain.get('token', home.SERVICE), 'stale')                  # renewed from the stored login
+
+    def test_home_voice_commands(self):
+        from jarvis import home
+        L = lambda i, n, r, **k: {'id': i, 'name': n, 'room': r, 'kind': 'light', 'proxy': 'light_v2', **k}
+        items = [L(1, 'Desk', "Nishant's Bedroom"), L(2, 'Bed', "Nishant's Bedroom", dim=True), L(3, 'Desk Profile', "Nishant's Bedroom"),
+                 {'id': 4, 'name': 'Desk Fan', 'room': "Nishant's Bedroom", 'kind': 'fan', 'proxy': 'light_v2'},
+                 L(5, 'Downlight', 'Kitchen'), L(6, 'Downlight', 'Dining'),
+                 {'id': 7, 'name': 'Fan', 'room': 'Dining', 'kind': 'fan', 'proxy': 'fan', 'speeds': 5},
+                 {'id': 8, 'name': 'Master Blackout', 'room': 'Master Bedroom', 'kind': 'shade', 'proxy': 'blind'},
+                 {'id': 9, 'name': 'Master Bedroom AC', 'room': 'Master Bedroom', 'kind': 'ac', 'proxy': 'thermostatV2'}]
+        jarvis._save(home.MAP, {'ip': '10.0.0.11', 'rooms': sorted({i['room'] for i in items}), 'items': items, 'nick': {},
+                                'default_room': "Nishant's Bedroom"})
+        sent, state = [], {2: {'LIGHT_STATE': 1, 'LIGHT_LEVEL': 70}}
+        f = self.a.fast
+        with patch.object(home, '_send', lambda i, c, p=None: sent.append((i['id'], c, p or {}))), \
+             patch.object(home, 'states', lambda its: {i['id']: state.get(i['id'], {}) for i in its}):
+            def say(words):
+                sent.clear(); return self.output(f, words)[0]
+            self.assertIn('off', say('turn off the lights in my room')); self.assertEqual(sorted(s[0] for s in sent), [1, 2, 3])   # not the fan
+            say('turn on the desk light'); self.assertEqual(sent, [(1, 'ON', {})])                     # exact name; default room
+            self.assertIn('40%', say('dim the bed light to 40')); self.assertEqual(sent, [(2, 'SET_LEVEL', {'LEVEL': 40})])
+            self.assertIn('only switch on or off', say('set the desk light to 50'))
+            say('turn on the kitchen downlight'); self.assertEqual(sent, [(5, 'ON', {})])
+            self.assertIn('speed 3', say('set the dining fan to speed 3')); self.assertIn((7, 'SET_SPEED', {'SPEED': 3}), sent)
+            say('open the master blackout'); self.assertEqual(sent, [(8, 'SET_LEVEL_TARGET:LEVEL_TARGET_OPEN', {})])
+            self.assertIn('24°', say('set the master bedroom ac to 24'))
+            self.assertEqual(sent, [(9, 'SET_MODE_HVAC', {'MODE': 'Cool'}), (9, 'SET_SETPOINT_COOL', {'CELSIUS': 24})])
+            self.assertIn('between 16 and 30', say('set the master bedroom ac to 5'))
+            # Undo puts the dimmable light back to 70%.
+            say('dim the bed light to 40'); sent.clear(); self.assertIn('back', self.output(f, 'undo')[0])
+            self.assertEqual(sent, [(2, 'SET_LEVEL', {'LEVEL': 70})])
+            # Two rooms (other people's): asks first, acts on "yes".
+            self.assertIn('Say “yes”', say('turn off all the lights in the house')); self.assertEqual(sent, [])
+            say('yes'); self.assertEqual(sorted(s[0] for s in sent), [1, 2, 3, 5, 6])
+            # Not home words: Atticus keeps them.
+            for words in ('turn off wifi', 'turn on dark mode', 'open safari', 'close whatsapp', 'set volume to 30'):
+                self.assertIsNone(home.handle(words, False), words)
+            self.assertIsNone(home.handle('turn off the lights in my room', True))                     # mid-speech: never acts
+        jarvis._save(home.MAP, {**home.home(), 'default_room': None})
+        self.assertIn('Which room?', home.handle('turn on the downlight', False))
+
 
 if __name__ == '__main__':
     unittest.main()
