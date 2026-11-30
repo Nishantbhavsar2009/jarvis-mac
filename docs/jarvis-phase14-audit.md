@@ -17,6 +17,15 @@ Measured on the M5 MacBook Air (24 GB, macOS 27), Jarvis built from this reposit
 | Voice transcription latency | Not measurable from outside the app (Apple's recognizer runs inside it with its own permission); it streams words live, so finalizing is near-instant after you stop. |
 Most idle CPU is the always-on wake-word recognizer (upstream Atticus). Turning the wake word off, or privacy mode, removes it.
 
+## Memory (follow-up, 2026-11-30)
+| What | Memory |
+|---|---|
+| Jarvis at rest (app + helper) | ~70 MB |
+| Claude worker started at each key press | ~340 MB for the few seconds of a request, then closed |
+| Hourly proactive check | ~100 MB for ~4 s, ~0.5 s CPU |
+New: the key-press worker is skipped when macOS reports memory pressure. "Turn on memory saver" skips it always: local
+commands use no extra memory (and measured slightly faster, 0.06 s vs 0.09 s); AI answers start ~1 s later.
+
 ## AI efficiency
 - 50 requests in the whole log really reached an AI; 10 of them would now be answered locally (time/date, "send it",
   WhatsApp with commas: fixed in earlier phases).

@@ -463,7 +463,7 @@ def personal(text):
     except Exception: pass
     done = voice.handle(t, live)
     if done is not None: return done
-    from . import quick, system, agenda, reminders
+    from . import quick, system, agenda, reminders, perf
     done = reminders.handle(t, live)   # Phase 9: smart reminders, Reminders/Things lists (before notes and the scheduler)
     if done is not None: return done
     done = agenda.handle(t, live)      # Phase 9: calendar intelligence
@@ -471,6 +471,8 @@ def personal(text):
     done = quick.handle(t, live)    # date and time: instant
     if done is not None: return done
     done = system.handle(t, live)   # diagnostics and battery: measured locally, no AI
+    if done is not None: return done
+    done = perf.handle(t, live)        # Phase 14+: memory saver
     if done is not None: return done
     from . import proactive
     done = proactive.handle(t, live)   # Phase 15: proactive alert settings

@@ -1472,6 +1472,21 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('proactive events: RuntimeError', (Path(self.root.name) / 'jarvis-errors.log').read_text())
         self.assertEqual(self.calls, [])                                             # never AI
 
+    def test_memory_saver_skips_the_early_claude_worker(self):
+        from jarvis import perf
+        started = []
+        with patch.dict(self.a.__dict__, {'start_claude': lambda *a, **k: started.append(1) or 'worker'}):
+            self.prefs({'client': 'claude'})
+            with patch.object(perf, 'memory_pressured', return_value=False): self.assertEqual(self.a.start_ai(), 'worker')
+            with patch.object(perf, 'memory_pressured', return_value=True): self.assertIsNone(self.a.start_ai())   # Mac short of memory
+            said, lines = self.output(self.a.fast, 'turn on memory saver')
+            self.assertIn('Memory saver is on', said); self.assertIn('⚙ jarvisMemorySaver true', lines)
+            with patch.object(perf, 'memory_pressured', return_value=False): self.assertIsNone(self.a.start_ai())
+            self.output(self.a.fast, 'turn off memory saver')
+            with patch.object(perf, 'memory_pressured', return_value=False): self.assertEqual(self.a.start_ai(), 'worker')
+        self.assertEqual(len(started), 2)
+        self.assertIn(perf.memory_pressured(), (True, False))                             # the real sysctl read works
+
 
 if __name__ == '__main__':
     unittest.main()

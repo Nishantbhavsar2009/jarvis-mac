@@ -8,6 +8,7 @@
 """
 import os
 import tempfile
+import re
 import threading
 
 _quiet_dir = None
@@ -49,6 +50,16 @@ def install(g):
 
     for name in ('start_claude', 'meeting_process'):
         if name in g: scoped(name)
+
+    # 1b. Memory saver. Atticus starts a ~340 MB Claude worker at every key press so AI answers begin ~1 s sooner. It is skipped
+    #     when macOS reports memory pressure, or always with memory saver on; run() then starts one only if an AI is needed.
+    if 'start_ai' in g:
+        original_start_ai = g['start_ai']
+        def start_ai(*args, **kw):
+            if not warm_worker_wanted(g): return None
+            return original_start_ai(*args, **kw)
+        start_ai.__wrapped__ = original_start_ai
+        g['start_ai'] = start_ai
     g['jarvis_pi_stream'] = pi_stream
 
     # 2. The front-window read starts at key-down in case an AI needs it. Atticus's instant path then waits for it to finish
@@ -98,3 +109,30 @@ def pi_stream(event):
     if g['pref']('speak', True):
         audible = g['streamed_answer'](answer, minimum=0)
         if audible and audible != _pi['spoken']: say('♬', audible); _pi['spoken'] = audible
+
+
+def memory_pressured():
+    """macOS's own memory pressure level (1 normal, 2 warning, 4 critical): one sysctl, a few milliseconds."""
+    import subprocess
+    try: level = subprocess.run(['/usr/sbin/sysctl', '-n', 'kern.memorystatus_vm_pressure_level'], capture_output=True, text=True, timeout=2).stdout.strip()
+    except Exception: return False
+    return level not in ('', '1')
+
+
+def warm_worker_wanted(g):
+    if g['pref']('jarvisMemorySaver', False): return False
+    return not memory_pressured()
+
+
+SAVER = re.compile(r"(?:turn (on|off)|enable|disable) (?:the )?memory saver(?: mode)?|(use less memory|save memory)", re.I)
+
+
+def handle(t, live):
+    import jarvis
+    m = SAVER.fullmatch(t)
+    if not m or live: return None
+    on = bool(m[2]) or (m[1] or '').lower() == 'on' or t.lower().startswith('enable')
+    print(f"⚙ jarvisMemorySaver {'true' if on else 'false'}", flush=True); jarvis.A['save_pref']('jarvisMemorySaver', on)
+    return ('Memory saver is on: I no longer start a Claude worker (about 340 MB) at every key press. Local commands are unchanged; '
+            'AI answers start about a second later.' if on else
+            'Memory saver is off: AI answers start about a second sooner. I still skip the early worker when your Mac is short of memory.')

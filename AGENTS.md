@@ -56,6 +56,9 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - `jarvis/perf.py` (Phase 7.5): Claude workers start in an empty folder (`$TMPDIR/jarvis-claude-cwd`, not the huge temp
     dir); local answers abandon the key-down screen read (`perf.answered`); Codex streaming (`jarvis_pi_stream`, one-line
     hook in `run_pi`).
+  - Memory saver (`perf.py`, `jarvisMemorySaver`, default off): wraps `start_ai` so the ~340 MB key-down Claude worker is
+    skipped when macOS reports memory pressure (sysctl, ms) or always with the saver on ("turn on memory saver"); `run()`
+    then starts one only when an AI is really needed (+~1 s). Measured: idle ~70 MB; local asks 0.06-0.09 s.
   - `jarvis/quick.py` (Phase 7.5): instant date/time answers.
   - Speed (Phase 7.5): per-ask "answer quickly"/"think deeply" (`_turn['speed']` → wrapped `ask_model`), voice modes set
     Atticus's `routing` (cheapest/balanced/capable), `jarvisLocalOnly` blocks cloud AI.
