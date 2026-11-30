@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true, "jarvisBargeIn": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -903,6 +903,7 @@ final class SpokenSentence: NSObject, NSSpeechSynthesizerDelegate, AVAudioPlayer
     }
     func play(started: @escaping () -> Void, finished: @escaping () -> Void) {
         self.started = started; self.finished = finished
+        JarvisBargeIn.speaking(arguments.last ?? "")   // JARVIS: listen for "Jarvis" or "stop" while it talks
         if made != nil { begin() }
     }
     func terminate() {
@@ -4345,7 +4346,7 @@ final class App: NSObject, WKScriptMessageHandler {
             if Date().timeIntervalSince(pausedNotice) > 4 { pausedNotice = Date(); js("paused"); show(); hide(after: 4) }
             return
         }
-        if shush() { return }
+        if shush() { NotificationCenter.default.post(name: .init("jarvis.keyInterrupt"), object: nil); return }   // JARVIS: Jarvis listens right away (JarvisBargeIn)
         if quietFollowUp { hush() }
         if engine.isRunning { return toggleTalk ? stop() : dismiss() }
         if busy && !retryOffer && !drawing.active { return cancel() }
@@ -10564,7 +10565,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
 
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
-        paint(); pickVoice()
+        paint(); pickVoice(); JarvisBargeIn.observe()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in clipboardTick() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let name = app.localizedName, name != "Atticus" { appCameForward(name) }
@@ -10582,6 +10583,71 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
         let isStop: (NSEvent) -> Bool = { $0.keyCode == 47 && $0.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option, .command] }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false) } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false); return nil }; return e }
+    }
+}
+// JARVIS: interrupt Jarvis while it talks (docs/jarvis-interrupt.md). While an answer is read aloud, an on-device recognizer
+// listens for the wake word or "stop"/"wait"; a match stops the voice (and any answer still coming) and listens for the next ask.
+// Jarvis's own voice reaches the mic too, so a word the answer itself says never counts. Runs only while speaking.
+final class JarvisBargeIn {
+    static let stops: Set<String> = ["stop", "wait", "quiet", "enough", "shush", "pause"]
+    static var said = Set<String>(), mic = Mic(), task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?
+    static var id = 0, began = Date.distantPast, watch: Timer?, quietSince: Date?
+    // The Jarvis key while it talks: the press already stopped the voice; stop an answer still coming and listen, in one press.
+    static func observe() {
+        NotificationCenter.default.addObserver(forName: .init("jarvis.keyInterrupt"), object: nil, queue: nil) { _ in
+            guard !meeting.running, !Prefs.bool("paused"), !app.engine.isRunning else { return }
+            end(); app.hush(keepReply: false, keepWarm: true); app.speechMuted = false; app.start()
+        }
+    }
+    static func words(_ text: String) -> [String] {
+        text.lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+    }
+    // The last few words heard hold the wake name or a stop word that the answer itself did not say.
+    static func heard(_ transcript: String, said: Set<String>, name: String) -> Bool {
+        let triggers = stops.union(words(name)).subtracting(said)
+        return words(transcript).suffix(3).contains { triggers.contains($0) }
+    }
+    static var allowed: Bool {
+        Prefs.bool("jarvisBargeIn") && Prefs.bool("wakeWord") && !Prefs.bool("jarvisPrivacy") && !Prefs.bool("paused") && !meeting.running
+            && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+    static func speaking(_ sentence: String) {
+        guard allowed else { return }
+        if request == nil { said = []; listen() }
+        said.formUnion(words(sentence)); quietSince = nil
+    }
+    static func listen() {
+        guard let recognizer = SFSpeechRecognizer(locale: .init(identifier: "en-US")), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition,
+              let device = listenMic().flatMap({ AVCaptureDevice(uniqueID: $0.uid) }) ?? AVCaptureDevice.default(for: .audio) else { return }
+        let r = SFSpeechAudioBufferRecognitionRequest()
+        r.requiresOnDeviceRecognition = true; r.shouldReportPartialResults = true
+        r.contextualStrings = [App.wakeName, "stop", "wait"]
+        id += 1; let mine = id; request = r; began = Date()
+        task = recognizer.recognitionTask(with: r) { result, error in
+            DispatchQueue.main.async {
+                guard id == mine else { return }
+                if let result, heard(result.bestTranscription.formattedString, said: said, name: App.wakeName) { return interrupt() }
+                if error != nil || result?.isFinal == true { end(); if app.voice != nil { listen() } }   // a recognizer that gave up restarts while it still talks
+            }
+        }
+        mic.start(device, sampleRate: 16000, { r.append($0) }) { result in
+            if case .failure(let e) = result { DispatchQueue.main.async { if id == mine { NSLog("Jarvis interrupt: mic error %@", e.localizedDescription); end() } } }
+        }
+        watch?.invalidate()
+        watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in   // lives only while it talks: stop listening 0.6 s after the voice ends
+            if app.voice != nil || !app.speechQueue.isEmpty { quietSince = nil; if Date().timeIntervalSince(began) > 50 { end(); listen() }; return }
+            if quietSince == nil { quietSince = Date() } else if Date().timeIntervalSince(quietSince!) > 0.6 { end() }
+        }
+    }
+    static func end() {
+        id += 1; watch?.invalidate(); watch = nil; quietSince = nil
+        let t = task, r = request; task = nil; request = nil
+        mic.stop { t?.cancel(); r?.endAudio() }
+    }
+    static func interrupt() {
+        end(); NSLog("Jarvis: interrupted by voice")
+        app.shush(); app.hush(keepReply: false, keepWarm: true)   // the voice, and an answer still being written
+        app.speechMuted = false; app.handsFree = true; app.clickMicrophone()
     }
 }
 JarvisSafety.start()

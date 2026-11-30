@@ -65,6 +65,10 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     spoken answers 1.5 s after the voice ends (1 s checks only while reading), unspoken answers after max(4, chars/15) s.
     Voice switches in `quick.switches`: "turn off/on reading answers aloud" (`⚙ speak`), "keep the box open"/"hide when done".
   - `jarvis/quick.py` (Phase 7.5): instant date/time answers.
+  - Interrupt while it talks (docs/jarvis-interrupt.md): Swift `JarvisBargeIn` listens on-device only while an answer is
+    read aloud (hook in `SpokenSentence.play`); wake word or stop/wait/quiet… (not words the answer itself says) stops it and listens.
+    The Jarvis key while it talks = stop + listen in one press (`shortcut(_:)` posts `jarvis.keyInterrupt`: tests copy shortcut/speakNext/hotkey code, so hooks there must compile alone). `jarvisBargeIn` (default on), voice
+    switch "turn off interrupting" / "let me interrupt you" in `quick.switches`.
   - Speed (Phase 7.5): per-ask "answer quickly"/"think deeply" (`_turn['speed']` → wrapped `ask_model`), voice modes set
     Atticus's `routing` (cheapest/balanced/capable), `jarvisLocalOnly` blocks cloud AI.
   - `jarvis/knowledge.py` (Phase 8): quick capture, voice scratchpad, personal knowledge. SQLite + FTS5 at
@@ -160,7 +164,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - Permission guidance must name the app as System Settings shows it: use `LISTED` ("Jarvis (listed as Atticus)", the word
   joiner keeps "Atticus" through the display-name swap).
 - Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
-- Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI, the `followUpSoon()` hide hook,
+- Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI, the `followUpSoon()` hide hook, the `SpokenSentence.play` and `shortcut(_:)` interrupt hooks,
   `apply()` hook, the `hints` vocabulary line and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
   (`data-jarvis` keeps Atticus's voice-settings reader off it) and the Privacy mode row.
 
@@ -205,6 +209,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 11: WhatsApp and email intelligence** (built 2026-11-30; not yet tested by Nishant; Mail permission needed). docs/jarvis-phase11.md.
 - [x] **Phase 12: File search, clipboard history and monitoring** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase12.md.
 - [x] **Control4 smart home by voice** (built 2026-11-30; first voice test worked after Local Network permission). docs/jarvis-control4.md.
+- [x] **Interrupt Jarvis while it talks** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-interrupt.md.
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
 - [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.

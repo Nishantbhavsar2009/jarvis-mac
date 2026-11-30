@@ -53,6 +53,8 @@ SPEAK_OFF = re.compile(r"(?:turn off|disable|stop) (?:reading (?:the |your )?ans
 SPEAK_ON = re.compile(r"(?:turn on|enable|start) (?:reading (?:the |your )?answers(?: aloud| out loud)?|speaking (?:the |your )?answers|voice answers|reading aloud|reading out loud)|"
                       r"read (?:the |your )?answers (?:aloud|out loud)|speak (?:the |your )?answers(?: aloud| out loud)?|talk to me again", re.I)
 HIDE_OFF = re.compile(r"(?:turn off|disable|stop) (?:auto[- ]?hide|hiding the box|minimi[sz]ing (?:the box )?when (?:done|finished))|keep the box open(?: after (?:tasks|answers))?", re.I)
+INTERRUPT_OFF = re.compile(r"(?:turn off|disable|stop) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|don'?t (?:let me )?interrupt (?:you|jarvis)(?: by voice)?", re.I)
+INTERRUPT_ON = re.compile(r"(?:turn on|enable|allow) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|let me interrupt (?:you|jarvis)(?: by voice)?|listen while (?:you(?:'re| are)? )?(?:talk|speak)ing", re.I)
 HIDE_ON = re.compile(r"(?:turn on|enable) auto[- ]?hide|(?:hide|minimi[sz]e) (?:the box |yourself )?(?:when|after) (?:you'?re |you are |it'?s )?(?:done|finished)(?: with (?:a |the )?task)?", re.I)
 TRIG = re.compile(r"what(?:'s| is) (?:the )?(sine|cosine|tangent|sin|cos|tan) (?:of )?(-?\d+(?:\.\d+)?)\s*(degrees?|radians?)?|"
                   r"what(?:'s| is) (?:the )?square root of (\d+(?:\.\d+)?)|what(?:'s| is) (?:the )?(?:log|logarithm) (?:of )?(\d+(?:\.\d+)?)", re.I)
@@ -107,7 +109,9 @@ def switches(t):
     for pattern, key, on, said in ((SPEAK_OFF, 'speak', False, "Okay, I'll only show answers from now on."),
                                    (SPEAK_ON, 'speak', True, "I'll read answers aloud again."),
                                    (HIDE_OFF, 'jarvisHideWhenDone', False, "The box will stay up after tasks, like before."),
-                                   (HIDE_ON, 'jarvisHideWhenDone', True, "I'll tuck the box away as soon as each task is done.")):
+                                   (HIDE_ON, 'jarvisHideWhenDone', True, "I'll tuck the box away as soon as each task is done."),
+                                   (INTERRUPT_OFF, 'jarvisBargeIn', False, "Okay, I won't listen while I talk. The Jarvis key still stops me."),
+                                   (INTERRUPT_ON, 'jarvisBargeIn', True, "Okay. While I talk, say Jarvis or stop to cut in.")):
         if pattern.fullmatch(t):
             import jarvis
             print(f"⚙ {key} {'true' if on else 'false'}", flush=True); jarvis.A['save_pref'](key, on)

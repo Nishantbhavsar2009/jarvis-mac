@@ -1492,7 +1492,9 @@ class JarvisTests(unittest.TestCase):
         for words, line in (('turn off reading answers aloud', '⚙ speak false'), ("don't read answers aloud", '⚙ speak false'),
                             ('just show answers', '⚙ speak false'), ('read answers aloud', '⚙ speak true'),
                             ('turn on voice answers', '⚙ speak true'), ('keep the box open', '⚙ jarvisHideWhenDone false'),
-                            ("minimize when you're done", '⚙ jarvisHideWhenDone true'), ('turn off auto hide', '⚙ jarvisHideWhenDone false')):
+                            ("minimize when you're done", '⚙ jarvisHideWhenDone true'), ('turn off auto hide', '⚙ jarvisHideWhenDone false'),
+                            ('turn off interrupting', '⚙ jarvisBargeIn false'), ('let me interrupt you', '⚙ jarvisBargeIn true'),
+                            ("don't let me interrupt you", '⚙ jarvisBargeIn false'), ('turn on voice interruptions', '⚙ jarvisBargeIn true')):
             said, lines = self.output(f, words)
             self.assertIn(line, lines, words); self.assertTrue(said, words)
         self.assertFalse(json.loads(Path(self.a.PREFS).read_text())['jarvisHideWhenDone'])
