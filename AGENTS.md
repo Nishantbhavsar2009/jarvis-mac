@@ -209,7 +209,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 11: WhatsApp and email intelligence** (built 2026-11-30; not yet tested by Nishant; Mail permission needed). docs/jarvis-phase11.md.
 - [x] **Phase 12: File search, clipboard history and monitoring** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase12.md.
 - [x] **Control4 smart home by voice** (built 2026-11-30; first voice test worked after Local Network permission). docs/jarvis-control4.md.
-- [x] **Interrupt Jarvis while it talks** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-interrupt.md.
+- [x] **Interrupt Jarvis while it talks** (built 2026-11-30; tested by Nishant: works). docs/jarvis-interrupt.md.
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
 - [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.
