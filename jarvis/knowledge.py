@@ -248,6 +248,7 @@ def capture(t, live):
     from . import destinations
     j = _j()
     if j.NOTE_SET.fullmatch(t) or j.NOTE_GET.fullmatch(t): return None   # "remember my … is …": Keychain notes, always
+    if re.search(r"\bmode$", t, re.I): return None   # "add this website to coding mode": the workspace engine's
     m = THIS_TASK.fullmatch(t)
     if m:
         if live: return None

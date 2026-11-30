@@ -348,7 +348,7 @@ def modes():
     if not os.path.exists(_path('jarvis-modes.json')):
         _save('jarvis-modes.json', DEFAULT_MODES)   # written once, so it can be edited by hand
         return dict(DEFAULT_MODES)
-    return {_key(k): v for k, v in _load('jarvis-modes.json', {}).items() if isinstance(v, list)}
+    return {_key(k): (v if isinstance(v, list) else v.get('steps', [])) for k, v in _load('jarvis-modes.json', {}).items() if isinstance(v, (list, dict))}
 
 
 def pause_music():
@@ -358,6 +358,15 @@ def pause_music():
 
 
 def run_mode(name, steps):
+    """Phase 10: modes run through the workspace engine (hides chat apps, remembers what to put back on exit)."""
+    from . import workspace, undo
+    said, state = workspace.run_steps(name, steps)
+    _save(workspace.ACTIVE, {'name': name, 'started': time.time(), **state})
+    undo.record(f'entered {name}', 'mode_exit', {'name': name})
+    return f'{name[0].upper() + name[1:]} on. ' + workspace.sentence(said)
+
+
+def run_mode_phase2(name, steps):   # the Phase 2 runner, kept for reference; no longer called
     from . import safety, undo
     said, cmds, closed, music, started = [], [], [], False, time.time()
     for step in steps:
@@ -459,12 +468,17 @@ def personal(text):
         from . import knowledge, destinations
         return knowledge.store('task', item, t, dest_override=destinations.named_in(t))   # default destination, no duplicates
 
+    from . import workspace, shortcuts
+    done = workspace.handle(t, live)   # Phase 10: create, edit, inspect, exit and delete modes
+    if done is not None: return done
     m = MODE.fullmatch(t)
     if m:
-        name = _key(m[1]); found = modes()
-        if name in found:
+        name = _key(m[1])
+        if name in modes() or name in workspace.TEMPLATES or name == 'goodnight mode':
             if live: return None
-            return run_mode(name, found[name])
+            return workspace.enter(name)
+    done = shortcuts.handle(t, live)   # Phase 10: Apple Shortcuts (approved ones only)
+    if done is not None: return done
     return phase3(t, live)
 
 
@@ -646,7 +660,8 @@ def fire(identifier, now=None):
     if row['do'] == 'briefing':
         title, text = 'Morning briefing', briefing(now)
     elif row['do'] == 'mode':
-        title, text = row['mode'][0].upper() + row['mode'][1:], run_mode(row['mode'], modes().get(row['mode'], []))
+        from . import workspace
+        title, text = row['mode'][0].upper() + row['mode'][1:], workspace.enter(row['mode'], scheduled=True) or f"{row['mode']} has no steps."
     elif row['do'] == 'remind':
         from . import reminders
         reminders.deliver('Reminder', row['text'][0].upper() + row['text'][1:] + '.')

@@ -167,8 +167,8 @@ class JarvisTests(unittest.TestCase):
             return None if step == 'open Nowhere' else f'Done: {step}.'
         with patch.object(self.a.fast, '__wrapped__', side_effect=atticus_fast), patch.object(self.a, 'osa', return_value='Spotify'):
             reply = self.a.fast('Jarvis, start study mode')
-            self.assertEqual(steps, jarvis.DEFAULT_MODES['study mode'])
-            self.assertTrue(reply.startswith('Study mode on. Done: close WhatsApp.'))
+            self.assertEqual(steps, ['close Arc', 'open Yab', 'open Things', 'play Deep Focus'])   # chat apps are hidden, not quit
+            self.assertTrue(reply.startswith('Study mode on.'))
             self.assertEqual(self.a.fast('break mode')[:40], 'Break mode on. Paused the music. Done: o')
             (Path(self.root.name) / 'jarvis-modes.json').write_text(json.dumps({'Focus Mode': ['open Nowhere']}))
             self.assertEqual(self.a.fast('focus mode on'), "Focus mode on. Couldn't open Nowhere instantly.")
@@ -192,6 +192,7 @@ class JarvisTests(unittest.TestCase):
             if 'make new reminder' in script: return 'x-apple-reminder://R1'
             if 'delete r' in script: return 'ok'
             if 'modified of every document' in script: return 'true' if any(a in script for a in self.unsaved) else ''
+            if 'set visible of process' in script and 'to false' in script: return 'ok'
             return ''
         for p in (patch.dict(os.environ, {'ATTICUS_DIR': self.root.name}), patch.object(jarvis, '_now', return_value=now),
                   patch.object(self.a, 'front', return_value=front), patch.object(self.a, 'osa', side_effect=osa),
@@ -372,11 +373,11 @@ class JarvisTests(unittest.TestCase):
         self.phase3_env()
         from jarvis import safety
         def atticus_fast(step):
-            if step == 'close Telegram': safety.stop_local()
+            if step == 'close Notes': safety.stop_local()
             return f'Closed {step[6:]}.' if step.startswith('close') else 'ok'
         with patch.object(self.a.fast, '__wrapped__', side_effect=atticus_fast) as steps:
-            reply = jarvis.run_mode('study mode', ['close WhatsApp', 'close Telegram', 'open Yab', 'open Things'])
-        self.assertEqual([c.args[0] for c in steps.call_args_list], ['close WhatsApp', 'close Telegram'])
+            reply = jarvis.run_mode('study mode', ['close Pages', 'close Notes', 'open Yab', 'open Things'])
+        self.assertEqual([c.args[0] for c in steps.call_args_list], ['close Pages', 'close Notes'])
         self.assertTrue(reply.endswith('Stopped before the rest.'))
 
     def test_fallback_never_repeats_actions_already_taken(self):
@@ -494,9 +495,9 @@ class JarvisTests(unittest.TestCase):
         self.unsaved = ('Pages',)
         with patch.object(self.a.fast, '__wrapped__', side_effect=lambda step: f'Closed {step[6:]}.' if step.startswith('close') else 'ok') as steps:
             reply = jarvis.run_mode('study mode', ['close Pages', 'close WhatsApp'])
-        self.assertEqual(reply, 'Study mode on. Left Pages open: it has unsaved changes. Closed WhatsApp.')
-        self.assertEqual([c.args[0] for c in steps.call_args_list], ['close WhatsApp'])
-        self.assertEqual(self.a.fast('undo'), "Reopened WhatsApp. Anything that wasn't saved in them before can't be brought back.")
+        self.assertEqual(reply, 'Study mode on. Left Pages open: it has unsaved changes. Hid WhatsApp (drafts are safe).')
+        self.assertEqual([c.args[0] for c in steps.call_args_list], [])   # nothing was quit
+        self.assertEqual(self.a.fast('undo'), 'Study mode off. Brought back WhatsApp.')
 
     # --- Phase 6 -------------------------------------------------------------------------
     def test_auto_routing_capabilities_preference_and_continuity(self):
@@ -1019,6 +1020,104 @@ class JarvisTests(unittest.TestCase):
             with patch.object(self.a, 'osa', return_value='Essay draft, Call bank'):
                 self.assertEqual(self.a.fast('what tasks do I have today?'), 'Things today: Essay draft; Call bank.')
                 self.assertEqual(jarvis.tasks_today(), '2 tasks in Things today: Essay draft, Call bank.')
+
+    # --- Phase 10 ------------------------------------------------------------------------
+    def workspace_env(self):
+        now, osa_calls = self.phase3_env(front=('Arc', 'Common App'))
+        appnamed = patch.object(self.a, 'app_named', side_effect=lambda w: w.strip().title(), create=True); appnamed.start(); self.addCleanup(appnamed.stop)
+        from jarvis import workspace
+        return workspace, osa_calls
+
+    def test_create_add_remove_inspect_and_delete_modes(self):
+        ws, _ = self.workspace_env()
+        f = self.a.fast
+        self.assertTrue(f('create a mode called startup mode').startswith('Created startup mode. What should it do?'))
+        self.assertEqual(f('add Notion to startup mode'), 'Added open Notion to startup mode.')
+        self.assertEqual(f('add this website to startup mode'), 'Added url https://docs.google.com/d/1 to startup mode.')
+        self.assertEqual(f('add stripe.com to startup mode'), 'Added url stripe.com to startup mode.')
+        self.assertEqual(f('add my coding layout to startup mode'), 'Added layout coding to startup mode.')
+        self.assertEqual(f('add Spotify to my study mode'), 'Added open Spotify to study mode.')
+        self.assertIn('open Spotify', ws.all_modes()['study mode'][-1])                  # the user's own steps are kept
+        self.assertEqual(f("what's in startup mode"), 'Startup mode: open Notion; url https://docs.google.com/d/1; url stripe.com; layout coding.')
+        self.assertEqual(f('remove stripe from startup mode'), 'Removed url stripe.com from startup mode.')
+        self.assertEqual(f('undo'), 'Startup mode is back to how it was.')
+        self.assertIn('startup mode', f('list my modes'))
+        self.assertEqual(f('delete startup mode'), 'Delete startup mode? Say “yes” to confirm.')
+        self.assertIn('startup mode', ws.all_modes())                                      # not until yes
+        self.assertEqual(f('yes'), 'Deleted startup mode.')
+        self.assertNotIn('startup mode', ws.all_modes())
+        self.assertEqual(f('whenever I say admissions mode, open Common App, Pages and Mail'), 'Done. Admissions mode opens Common App, Pages and Mail.')
+        self.assertEqual(ws.all_modes()['admissions mode'], ['open Common App', 'open Pages', 'open Mail'])
+        self.assertEqual(self.calls, [])
+
+    def test_unconfigured_templates_ask_and_goodnight_reviews(self):
+        ws, _ = self.workspace_env()
+        self.assertIn("Business mode isn't set up yet. Tell me which projects", self.a.fast('business mode'))
+        self.assertIn("Gaming mode isn't set up yet", self.a.fast('start gaming mode'))
+        with patch.object(jarvis.agenda, 'schedule', return_value='Tomorrow: Dentist at 9 AM.'), patch.object(jarvis, 'tasks_today', return_value='2 tasks are due: Pay rent, Call mom.'):
+            reply = self.a.fast('goodnight mode')
+        self.assertTrue(reply.startswith('Goodnight mode on. Tomorrow: Dentist at 9 AM. 2 tasks are due: Pay rent, Call mom.'), reply)
+        self.assertIn("Say “I'm leaving” to lock up", reply)
+
+    def test_entering_and_exiting_puts_things_back(self):
+        ws, osa_calls = self.workspace_env()
+        self.volume, self.dark = (35, False), False
+        jarvis._save('jarvis-modes.json', {'focus mode': ['close WhatsApp', 'volume 10', 'dark mode on', 'play Deep Focus']})
+        with patch.object(self.a.fast, '__wrapped__', return_value='Playing Deep Focus.'), patch.object(self.a, 'osa', side_effect=lambda s, *a, timeout=60: (
+                'ok' if 'set visible of process' in s else self.fake_osa(s, *a))):
+            reply = self.a.fast('focus mode')
+            self.assertEqual(reply, 'Focus mode on. Hid WhatsApp (drafts are safe). Volume 10%. Dark mode. Playing Deep Focus. Say “exit focus mode” to undo it.')
+            self.assertEqual((self.volume, self.dark), ((10, False), True))
+            out = self.a.fast('exit focus mode')
+        self.assertTrue(out.startswith('Focus mode off. Brought back WhatsApp.'), out)
+        self.assertIn('Volume back to 35%', out); self.assertIn('Light mode back', out)
+        self.assertEqual((self.volume, self.dark), ((35, False), False))
+        self.assertEqual(self.a.fast('exit focus mode'), "Focus mode isn't on.")
+
+    def fake_osa(self, script, *args):
+        if 'get volume settings' in script: return f'{self.volume[0]},{str(self.volume[1]).lower()}'
+        if 'set volume output volume' in script: self.volume = (int(script.split('volume ')[2].split()[0]), self.volume[1])
+        if 'output muted' in script and 'set volume' in script: self.volume = (self.volume[0], 'without' not in script)
+        if 'return dark mode' in script: return 'true' if self.dark else 'false'
+        if 'set dark mode to' in script: self.dark = script.rstrip().endswith('true')
+        if 'pause' in script and 'Spotify' in script: return 'Spotify'
+        return ''
+
+    def test_save_current_setup_as_a_mode(self):
+        ws, _ = self.workspace_env()
+        windows = [{'app': 'Code', 'bundle': 'com.microsoft.VSCode', 'title': 'x', 'x': 0, 'y': 0, 'w': 900, 'h': 900},
+                   {'app': 'Terminal', 'bundle': 'com.apple.Terminal', 'title': 'zsh', 'x': 900, 'y': 0, 'w': 600, 'h': 900}]
+        with patch.object(jarvis, 'read_windows', return_value=windows), patch.object(ws, 'browser_tabs', return_value=['https://github.com']):
+            reply = self.a.fast('save my current setup as coding mode')
+        self.assertTrue(reply.startswith('Saved coding mode: 2 apps (Code, Terminal), 1 tabs'), reply)
+        self.assertEqual(ws.all_modes()['coding mode'], ['open Code', 'open Terminal', 'url https://github.com', 'layout coding'])
+        self.assertIn('coding', jarvis.layouts())
+
+    def test_shortcuts_list_approve_and_safety(self):
+        ws, _ = self.workspace_env()
+        from jarvis import shortcuts
+        runs = []
+        def fake(args, **k):
+            if args[:2] == ['/usr/bin/shortcuts', 'list']: return unittest.mock.MagicMock(returncode=0, stdout='Morning Routine\nSend Running Late Text\nBattery Level\n', stderr='')
+            if args[:2] == ['/usr/bin/shortcuts', 'run']: runs.append(args[2]); return unittest.mock.MagicMock(returncode=0, stdout='', stderr='')
+            return unittest.mock.MagicMock(returncode=0, stdout='', stderr='')
+        with patch.object(shortcuts.subprocess, 'run', side_effect=fake):
+            self.assertIn('You have 3 shortcuts: Morning Routine, Send Running Late Text, Battery Level.', self.a.fast('what shortcuts do I have?'))
+            self.assertIn('Run the “Morning Routine” shortcut? I can\'t see inside shortcuts, so I ask once', self.a.fast('run my morning shortcut'))
+            self.assertEqual(runs, [])
+            self.assertEqual(self.a.fast('yes'), 'Ran “Morning Routine”.')
+            self.assertEqual(self.a.fast('run my morning shortcut'), 'Ran “Morning Routine”.')         # approved: no question now
+            self.assertIn('suggests it sends, buys or deletes', self.a.fast('run the send running late text shortcut'))
+            self.a.fast('yes'); self.assertIn('suggests it sends', self.a.fast('run the send running late text shortcut'))   # asks every time
+            self.assertEqual(self.a.fast('add the battery level shortcut to business mode'), 'Added shortcut Battery Level to business mode.')
+            jarvis._save('jarvis-modes.json', {**ws.all_modes(), 'business mode': ['shortcut Battery Level', 'shortcut Send Running Late Text']})
+            reply = self.a.fast('business mode')
+            self.assertIn('Skipped the “Battery Level” shortcut: say “run Battery Level” once', reply)
+            self.assertIn('never runs inside a mode', reply)
+            self.prefs({'client': 'pi', 'jarvisPrivacy': True})
+            self.assertIn('privacy or local-only mode is on', self.a.fast('run my morning shortcut'))
+        self.assertEqual(runs, ['Morning Routine', 'Morning Routine', 'Send Running Late Text'])
+        self.assertIsNone(shortcuts.handle('run a speed test of nothing', False))   # not a shortcut name: left alone
 
 
 if __name__ == '__main__':

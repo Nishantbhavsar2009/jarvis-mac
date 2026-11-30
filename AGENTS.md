@@ -78,6 +78,15 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     `atticus.py --jarvis-trigger …` only when the index matches), recurring reminders as scheduler jobs (`do: remind`,
     kinds daily/weekdays/weekly), honest "unsupported" for location reminders. Settings: jarvisReminderSpeak,
     jarvisReminderFocus, jarvisBriefingTasks, jarvisTaskDestination.
+  - `jarvis/workspace.py` (Phase 10): mode engine over `jarvis-modes.json` (list or {"steps": [...]}). Steps: open/close/quit/
+    hide X, play X, pause music, volume N, dark mode on/off, layout NAME, url ADDRESS, doc PATH, shortcut NAME, review tomorrow.
+    "close" hides chat/mail apps (drafts survive); quit is graceful after the unsaved check. Entering records what changed
+    (`jarvis-active-mode.json`); "exit X mode" restores hidden/closed apps, music, volume, dark mode, windows. Voice: create, add
+    (app, this website/document, these tabs, a layout, a shortcut, a URL), remove, whenever-I-say, save current setup as X mode,
+    list, inspect, delete (spoken yes), undo. Templates (admissions/business/coding/gaming) ask for the user's choices on first
+    use; goodnight mode works out of the box (tomorrow's schedule + tasks, pause music). Scheduling reuses the Jarvis scheduler.
+  - `jarvis/shortcuts.py` (Phase 10): `shortcuts list/run`. One-time spoken approval per shortcut (`jarvis-shortcuts.json`);
+    names suggesting send/buy/delete ask every time and never run inside modes; blocked in privacy/local-only mode.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -148,7 +157,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   Real checks: capture/search/delete/scratchpad 0.14-0.68 s, no AI.
 - [x] **Phase 9: Calendar intelligence, intelligent reminders and Things 3** (built 2026-11-30; not yet tested by Nishant;
   Calendars permission still needed). docs/jarvis-phase8-9.md lists test steps and unsupported features.
-- [ ] Phase 10: Advanced workspace modes and Apple Shortcuts.
+- [x] **Phase 10: Advanced workspace modes and Apple Shortcuts** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase10.md.
 - [ ] Phase 11: WhatsApp and email intelligence.
 - [ ] Phase 12: Intelligent file search, clipboard history and monitoring.
 - [ ] Phase 13: Future You integration.

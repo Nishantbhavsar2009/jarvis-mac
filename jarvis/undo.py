@@ -109,6 +109,16 @@ def undo(row):
         out = j.A['osa']('on run argv\ntell application "Things3" to set status of (first to do whose name is item 1 of argv) to open\nreturn "ok"\nend run', d['name'], timeout=15)
         if out != 'ok': return f"I couldn't reopen “{d['name']}” in Things."
         said = f"“{d['name']}” is open again in Things."
+    elif kind == 'mode_exit':
+        from . import workspace
+        return_text = workspace.exit_mode(d['name'])
+        mark_undone(row); return return_text or f"{d['name']} isn't on anymore."
+    elif kind == 'mode_edit':
+        from . import workspace
+        found = workspace.all_modes()
+        if d.get('previous') is None: found.pop(d['name'], None)
+        else: found[d['name']] = d['previous']
+        workspace.save_modes(found); said = f"{d['name'][0].upper() + d['name'][1:]} is back to how it was."
     elif kind == 'pref':
         print(f"⚙ {d['key']} {d['previous']}", flush=True); j.A['save_pref'](d['key'], d['previous'])
         said = 'Put that setting back.'
