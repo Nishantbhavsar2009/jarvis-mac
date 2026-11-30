@@ -126,11 +126,11 @@ class JarvisTests(unittest.TestCase):
     # --- Phase 2 -------------------------------------------------------------------------
     def test_notes_remember_recall_list_and_forget(self):
         f = self.a.fast
-        self.assertEqual(f('Jarvis, remember my locker code is 4412'), 'Noted. Your locker code is 4412.')
-        self.assertEqual(f("what's my locker code?"), 'Your locker code is 4412.')
-        self.assertEqual(f('what is my code'), 'Your locker code is 4412.')   # close enough, and only one match
+        self.assertEqual(f('Jarvis, remember my locker code is 2580'), 'Noted. Your locker code is 2580.')
+        self.assertEqual(f("what's my locker code?"), 'Your locker code is 2580.')
+        self.assertEqual(f('what is my code'), 'Your locker code is 2580.')   # close enough, and only one match
         self.assertEqual(f('remember that my wifi password is Blue Cat 7'), 'Noted. Your wifi password is Blue Cat 7.')
-        self.assertIn('locker code: 4412', f('list my notes'))
+        self.assertIn('locker code: 2580', f('list my notes'))
         self.assertEqual(oct(os.stat(Path(self.root.name) / 'jarvis-notes.json').st_mode & 0o777), '0o600')
         self.assertEqual(f("remember mom's birthday is June 3"), "Noted. Your mom's birthday is June 3.")
         self.assertEqual(f("what's mom's birthday"), "Your mom's birthday is June 3.")
@@ -434,15 +434,15 @@ class JarvisTests(unittest.TestCase):
         notes_file.write_text(json.dumps({'gym code': '7788'}))   # an old plaintext note moves to the Keychain
         self.assertEqual(self.a.fast("what's my gym code"), 'Your gym code is 7788.')
         self.assertNotIn('7788', notes_file.read_text())
-        self.a.fast('remember my locker code is 4412')
-        self.assertNotIn('4412', notes_file.read_text())
+        self.a.fast('remember my locker code is 2580')
+        self.assertNotIn('2580', notes_file.read_text())
         from jarvis import keychain
-        self.assertEqual(keychain.get('locker code'), '4412')
+        self.assertEqual(keychain.get('locker code'), '2580')
         from jarvis import safety
         for name in ('remember_turn', 'log_turn', 'update_chats', 'report'):   # every history writer is scrubbed
             self.assertTrue(hasattr(getattr(self.a, name), '__wrapped__'), name)
-        self.assertEqual(safety.redact('Your locker code is 4412.'), 'Your locker code is ••••.')
-        self.assertNotIn('4412', json.dumps(jarvis.undo.entries()))
+        self.assertEqual(safety.redact('Your locker code is 2580.'), 'Your locker code is ••••.')
+        self.assertNotIn('2580', json.dumps(jarvis.undo.entries()))
 
     def test_undo_notes_tasks_volume_dark_brain_and_schedules(self):
         now, osa_calls = self.phase3_env()
@@ -592,12 +592,12 @@ class JarvisTests(unittest.TestCase):
     def test_vocabulary_has_names_but_never_note_values(self):
         self.phase3_env()
         f = self.a.fast
-        f('remember my locker code is 4412')
+        f('remember my locker code is 2580')
         self.assertEqual(f('learn the word Kubernetes'), 'Learned “Kubernetes”. I\'ll listen for it from your next request.')
-        self.assertEqual(f('add Saisha to your vocabulary'), 'Learned “Saisha”. I\'ll listen for it from your next request.')
+        self.assertEqual(f('add Alex to your vocabulary'), 'Learned “Alex”. I\'ll listen for it from your next request.')
         words = json.loads((Path(self.root.name) / 'jarvis-vocabulary.json').read_text())
-        for w in ('Jarvis', 'Codex', 'Kubernetes', 'Saisha', 'study', 'locker code'): self.assertIn(w, words)
-        self.assertNotIn('4412', json.dumps(words))
+        for w in ('Jarvis', 'Codex', 'Kubernetes', 'Alex', 'study', 'locker code'): self.assertIn(w, words)
+        self.assertNotIn('2580', json.dumps(words))
         self.assertIn('Kubernetes', f('what words do you know?'))
         self.assertEqual(f('forget the word Kubernetes'), 'I\'ve forgotten the word “Kubernetes”.')
         self.assertIsNone(jarvis.voice.handle('remember my bike code is 1', False))   # notes stay notes
@@ -839,7 +839,7 @@ class JarvisTests(unittest.TestCase):
 
     def test_secrets_stay_in_the_keychain_and_notes_still_work(self):
         self.knowledge_env()
-        self.assertIn('Keychain', self.a.fast('capture the door code is 4412'))
+        self.assertIn('Keychain', self.a.fast('capture the door code is 2580'))
         self.assertEqual(self.a.fast('remember my bike lock is 0909'), 'Noted. Your bike lock is 0909.')
         self.assertEqual(jarvis.knowledge.recent(), [])
 
@@ -1314,6 +1314,47 @@ class JarvisTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): jarvis.fire(row['id'])
         alert.assert_called_once()
         self.assertIn("didn't finish: weather service down", alert.call_args.args[1])
+
+    # --- Phase 14 (audit fixes) ----------------------------------------------------------
+    def test_requests_that_used_to_reach_the_ai_are_now_local(self):
+        self.system_env()
+        import datetime
+        f = self.a.fast
+        self.assertTrue(f('I mean, just give me a system health check.').startswith(('All clear', 'Mostly fine')))   # was 16.8 s on Haiku
+        self.assertTrue(f("And tell me what's tomorrow.").startswith('Tomorrow is'))                                   # was 12.9 s
+        self.assertTrue(f('Hello.').startswith('Good ') and f('Hello.').endswith('What can I do for you?'))            # was 7.2 s
+        self.assertTrue(f('who are you?').startswith("I'm Jarvis"))
+        self.assertEqual(f("What's sine 120?"), 'The sine of 120 degrees is 0.866025.')                                # was 6.5 s
+        self.assertEqual(f('what is the square root of 144'), 'The square root of 144 is 12.')
+        with patch.object(jarvis.subprocess, 'run') as run, patch.object(self.a, 'APP', '/Applications/Atticus.app/Contents/MacOS/Atticus'), \
+             patch('os.path.exists', side_effect=lambda p: True if p.endswith('Atticus.app') else os.path.lexists(p)):
+            self.assertEqual(f('Open Atticus settings.'), 'Opening my settings.')
+        self.assertIn('Codex', f('is codex working?'))
+        self.assertIn('download in progress', f('tell me when this download finishes'))   # "tell me when" is a command, never filler
+        self.assertEqual(self.calls, [])
+
+    def test_a_jarvis_bug_never_breaks_atticus(self):
+        with patch.object(jarvis, 'personal', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.a.fast('what is 16 times 5'), self.original['fast']('what is 16 times 5'))   # plain Atticus answers
+        log = (Path(self.root.name) / 'jarvis-errors.log').read_text()
+        self.assertIn('personal: RuntimeError: boom', log)
+        self.assertEqual(oct(os.stat(Path(self.root.name) / 'jarvis-errors.log').st_mode & 0o777), '0o600')
+
+    def test_damaged_files_are_kept_and_replaced(self):
+        self.phase3_env()
+        (Path(self.root.name) / 'jarvis-modes.json').write_text('{not json')
+        self.assertEqual(jarvis._load('jarvis-modes.json', {}), {})
+        self.assertEqual((Path(self.root.name) / 'jarvis-modes.json.corrupt').read_text(), '{not json')   # kept for recovery
+        db = Path(self.root.name) / 'jarvis-knowledge.db'; db.write_bytes(b'this is not a database' * 100)
+        self.assertEqual(self.a.fast('remember this idea: recovery works'), 'Saved as an idea: “recovery works”.')
+        self.assertTrue(list(Path(self.root.name).glob('jarvis-knowledge.db.corrupt-*')))
+
+    def test_spotlight_phrases_with_quotes_stay_one_query(self):
+        self.home_env()
+        from jarvis import files
+        with patch.object(files.subprocess, 'run', return_value=unittest.mock.MagicMock(stdout='')) as run:
+            self.a.fast('find the document containing the phrase say "hi" there')
+        self.assertEqual(run.call_args.args[0][-1], 'kMDItemTextContent == "*say \\"hi\\" there*"cd')
 
 
 if __name__ == '__main__':

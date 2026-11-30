@@ -170,7 +170,11 @@ def install(g):
         t = ' '.join(str(text or '').split())
         from . import perf, knowledge
         attached = _turn.get('extra')
-        mine = personal(t)
+        try:
+            mine = personal(t)
+        except Exception as e:   # a Jarvis bug must never break Atticus: log it privately and carry on as plain Atticus
+            log_error('personal', e)
+            return original_fast(text)
         if mine is not None:
             perf.answered.set()
             return mine
@@ -268,6 +272,8 @@ def install(g):
 # --- Phase 2: personal notes, "add X to my tasks", ready-made modes --------------------------------
 # All instant (no AI) and local. Each returns a reply, or None to let Atticus handle the words as usual.
 WAKE = re.compile(r"^(?:(?:hey|ok|okay)\s+)?jarvis\b[\s,.!:;-]*", re.I)
+LEAD = re.compile(r"^(?:(?:i mean|just|so|and|also|well|okay so|ok so|um+|uh+|er+|actually|then|now|right)\b[\s,]*)+|"
+                  r"^(?:(?:can|could|would) you (?:please )?)?tell me(?=\s+(?:what|how|which|who|where)\b)\s*", re.I)   # never yes/no/hi
 POLITE = re.compile(r"^(?:please|can you|could you|would you)\s+|[\s,]*(?:please|thanks|thank you)?[.!?]*$", re.I)
 MY = r"(?:(?:my|our)\s+|(?=[\w-]+'s\s))"   # "my locker code", or someone's: "mom's number"
 NOTE_SET = re.compile(r"(?:remember|note|save|store|keep in mind)(?:\s+that)?\s+" + MY + r"(.+?)\s+(?:is|are|=)\s+(.+)", re.I)
@@ -290,12 +296,32 @@ def _path(name):
     return os.path.join(A['DIR'], name)
 
 
+def log_error(where, error):
+    """Private, bounded error log (jarvis-errors.log, last ~200 lines) so failures are visible without breaking anything."""
+    import traceback
+    try:
+        path = _path('jarvis-errors.log')
+        lines = (open(path).read().splitlines() if os.path.exists(path) else [])[-200:]
+        lines.append(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {where}: {type(error).__name__}: {error} | {traceback.format_exc(limit=3).splitlines()[-2:]}")
+        with open(path, 'w') as f: f.write('\n'.join(lines) + '\n')
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def _load(name, default):
     import json
     try:
         with open(_path(name)) as f: data = json.load(f)
         return data if isinstance(data, type(default)) else default
-    except (OSError, ValueError):
+    except ValueError:   # damaged file: keep a copy for recovery before anything overwrites it, then carry on with the default
+        try:
+            broken = _path(name) + '.corrupt'
+            if not os.path.exists(broken): os.replace(_path(name), broken)
+        except OSError:
+            pass
+        return default
+    except OSError:
         return default
 
 
@@ -404,6 +430,9 @@ def run_mode_phase2(name, steps):   # the Phase 2 runner, kept for reference; no
 def personal(text):
     """Phase 2 commands, before Atticus's own fast path."""
     t = POLITE.sub('', WAKE.sub('', text)).strip()
+    lead, previous = t, None   # "I mean, just give me…", "and tell me what's…": fillers never send a local command to the AI
+    while lead != previous: previous, lead = lead, LEAD.sub('', lead).strip()
+    if lead: t = lead[0].upper() + lead[1:] if t[:1].isupper() else lead
     if not t: return None
     live = os.environ.get('ATTICUS_LIVE') == '1'   # mid-speech: the words may still change, so never act yet
     from . import safety, knowledge
@@ -470,7 +499,7 @@ def personal(text):
         from . import safety
         saved = notes(); safety.SECRETS.update(saved.values())
         A['fast'].cmds = []
-        if not saved: return 'You have no notes yet. Say, for example, "remember my locker code is 4412".'
+        if not saved: return 'You have no notes yet. Say, for example, "remember my locker code is 2580".'
         return 'Your notes: ' + '; '.join(f'{k}: {v}' for k, v in sorted(saved.items())) + '.'
 
     m = THINGS_ADD.fullmatch(t)

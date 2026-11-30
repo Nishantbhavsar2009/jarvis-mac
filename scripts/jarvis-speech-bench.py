@@ -25,7 +25,7 @@ import time
 
 SENTENCES = [
     "Jarvis, ask Codex to review the pull request on GitHub.",
-    "Remind me to text Saisha about the Kubernetes deployment at five thirty.",
+    "Remind me to text Alex about the Kubernetes deployment at five thirty.",
     "Open the Future You project in Antigravity and start study mode.",
     "WhatsApp Mom that I will be late for dinner tonight.",
     "Switch to Claude and summarize the latest Atticus release notes.",

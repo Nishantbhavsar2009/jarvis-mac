@@ -148,7 +148,8 @@ def handle(t, live):
     m = CONTAINING.fullmatch(t)
     if m:
         phrase = m[1].strip()
-        return describe(mdfind(f'kMDItemTextContent == "*{phrase}*"cd'), f"No file I can see contains “{phrase}”. (Spotlight only indexes text it can read.)")
+        safe = phrase.replace('\\', '\\\\').replace('"', '\\"')   # a quote mark can't break the Spotlight query
+        return describe(mdfind(f'kMDItemTextContent == "*{safe}*"cd'), f"No file I can see contains “{phrase}”. (Spotlight only indexes text it can read.)")
     m = PROJECT.fullmatch(t)
     if m:
         words = m[1]

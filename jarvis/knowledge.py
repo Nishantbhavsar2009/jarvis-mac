@@ -80,6 +80,10 @@ def db():
     new = not os.path.exists(path)
     c = sqlite3.connect(path, timeout=5)
     if new: os.chmod(path, 0o600)
+    try: c.execute('select count(*) from sqlite_master').fetchone()
+    except sqlite3.DatabaseError:   # damaged database: set it aside (kept for recovery) and start a fresh one
+        c.close(); os.replace(path, path + f'.corrupt-{int(time.time())}')
+        c = sqlite3.connect(path, timeout=5); os.chmod(path, 0o600)
     c.execute('create table if not exists items(id integer primary key, kind text, text text, original text, url text, app text, title text,'
               ' project text, dest text, ext_id text, created real, updated real)')
     c.execute('create virtual table if not exists items_fts using fts5(text, title, project, url, content="items", content_rowid="id")')

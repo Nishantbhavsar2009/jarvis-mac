@@ -5,6 +5,7 @@ Date and time: "what time is it", "what's the date", "what day is it tomorrow", 
 """
 import datetime
 import re
+import time
 
 TIME = re.compile(r"what(?:'s| is) the time(?: now| right now)?|what time is it(?: now| right now)?|(?:tell me |give me )?the time(?: please)?|time (?:now|please)", re.I)
 DATE = re.compile(r"what(?:'s| is) (?:the |today'?s )?date(?: today)?|what(?:'s| is) today(?:'s date)?|what day is (?:it|today)(?: today)?|what(?:'s| is) the day today|which day is (?:it|today)", re.I)
@@ -42,9 +43,65 @@ def _target(words, today):
         return None
 
 
+GREETING = re.compile(r"(?:hi|hello|hey|hiya|good (morning|afternoon|evening))(?: there)?(?: jarvis)?[.!]*", re.I)
+WHO = re.compile(r"who are you|what are you|what can you do|what(?:'s| is) your name|introduce yourself", re.I)
+HOW = re.compile(r"how are you(?: doing| today)?|how(?:'s| is) it going", re.I)
+SETTINGS = re.compile(r"(?:open|show)(?: me)? (?:your |the |jarvis |atticus |attica |my jarvis )?settings(?: window)?", re.I)
+BRAIN_OK = re.compile(r"is (claude|codex|chat\s?gpt) (?:working|available|down|ok(?:ay)?|online|up)", re.I)
+TRIG = re.compile(r"what(?:'s| is) (?:the )?(sine|cosine|tangent|sin|cos|tan) (?:of )?(-?\d+(?:\.\d+)?)\s*(degrees?|radians?)?|"
+                  r"what(?:'s| is) (?:the )?square root of (\d+(?:\.\d+)?)|what(?:'s| is) (?:the )?(?:log|logarithm) (?:of )?(\d+(?:\.\d+)?)", re.I)
+
+
+def _num(x):
+    return f"{x:.6g}"
+
+
+def chat(t, now):
+    """Greetings, introductions, settings, brain status and a little maths: instant, no AI."""
+    import math, os, subprocess
+    m = GREETING.fullmatch(t)
+    if m:
+        part = 'morning' if now.hour < 12 else 'afternoon' if now.hour < 18 else 'evening'
+        return f"Good {part}, sir. What can I do for you?"
+    if WHO.fullmatch(t):
+        return ('I\'m Jarvis, your Mac assistant. I open and arrange apps, keep notes and tasks, check your Mac, calendar and email, '
+                'run your modes, and ask Claude or Codex when something needs real thinking.')
+    if HOW.fullmatch(t): return 'All systems running smoothly, sir. And you?'
+    if SETTINGS.fullmatch(t):
+        import jarvis
+        app = jarvis.A.get('APP', '')
+        bundle = app.split('/Contents/MacOS/')[0] if '/Contents/MacOS/' in app else ''
+        if bundle and os.path.exists(bundle): subprocess.run(['/usr/bin/open', bundle], capture_output=True, timeout=10)   # opening it again shows Settings
+        return 'Opening my settings.'
+    m = BRAIN_OK.fullmatch(t)
+    if m:
+        import jarvis
+        from . import routing
+        brain = 'claude' if m[1].lower() == 'claude' else 'pi'
+        name = routing.NAMES[brain]
+        left, h = routing.resting(brain), routing.health()[brain]
+        if left > 0: return next(p for p in routing.status_line().split('; ') if p.startswith(name)) + '.'
+        if h.get('last_ok'): return f"{name} answered fine {jarvis.ago(time.time() - h['last_ok'])}, and it isn't resting."
+        return f"{name} isn't resting; I haven't used it recently, so I can't say more without asking it something."
+    m = TRIG.fullmatch(t)
+    if m:
+        if m[1]:
+            x = float(m[2]); rad = x if (m[3] or '').lower().startswith('radian') else math.radians(x)
+            f = {'sin': math.sin, 'sine': math.sin, 'cos': math.cos, 'cosine': math.cos, 'tan': math.tan, 'tangent': math.tan}[m[1].lower()]
+            value = f(rad)
+            if abs(value) > 1e12: return f"The {m[1].lower()} of {_num(x)}{'' if m[3] else ' degrees'} is undefined."
+            return f"The {m[1].lower()} of {_num(x)}{' ' + m[3] if m[3] else ' degrees'} is {_num(round(value, 10))}."
+        if m[4]: return f"The square root of {m[4]} is {_num(math.sqrt(float(m[4])))}."
+        if m[5] and float(m[5]) > 0: return f"The log (base 10) of {m[5]} is {_num(math.log10(float(m[5])))}."
+    return None
+
+
 def handle(t, live, now=None):
     now = now or datetime.datetime.now()
     today = now.date()
+    if live and SETTINGS.fullmatch(t): return None   # opening a window waits for the final words
+    said = chat(t, now)
+    if said is not None: return said
     if TIME.fullmatch(t): return f"It's {_clock(now)}."
     if DATE.fullmatch(t): return f"Today is {_day(today)}."
     m = REL.fullmatch(t)

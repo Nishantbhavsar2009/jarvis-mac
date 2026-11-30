@@ -15,6 +15,7 @@ REPO="${JARVIS_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 LOGDIR="${JARVIS_LOGDIR:-$HOME/.config/atticus}"
 LOG="$LOGDIR/jarvis-sync.log"
 mkdir -p "$LOGDIR"
+touch "$LOG"; chmod 600 "$LOG"   # only you can read it
 exec >>"$LOG" 2>&1
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') sync in $REPO"
 
