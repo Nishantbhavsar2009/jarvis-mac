@@ -245,6 +245,15 @@ def install(g):
     if sys.argv[1:2] == ['--jarvis-trigger'] and len(sys.argv) in (3, 4):   # Atticus.app: an app came forward, or the Mac unlocked
         from . import reminders
         reminders.fire_event(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else ''); sys.exit(0)
+    if sys.argv[1:2] == ['--jarvis-clip']:   # Atticus.app: newly copied text on stdin (Phase 12)
+        from . import clipboard
+        clipboard.main_capture(); sys.exit(0)
+    if sys.argv[1:2] == ['--jarvis-watch'] and len(sys.argv) == 3:   # launchd: a watched path changed
+        from . import monitor
+        monitor.fire(sys.argv[2]); sys.exit(0)
+    if sys.argv[1:2] == ['--jarvis-wait-pid'] and len(sys.argv) == 4:   # waits on the kernel's exit event for one process
+        from . import monitor
+        monitor.wait_pid(int(sys.argv[2]), sys.argv[3]); sys.exit(0)
     if sys.argv[1:] == ['--jarvis-battery-event']:   # Atticus.app saw a macOS power-source change
         from . import system
         system.battery_event(); sys.exit(0)
@@ -406,6 +415,10 @@ def personal(text):
     from . import comms
     done = comms.handle(t, live)       # Phase 11: email and WhatsApp intelligence (AI only after a spoken yes)
     if done is not None or _turn.get('extra') != attached: return done
+    from . import files, clipboard, monitor
+    for phase12 in (clipboard.handle, monitor.handle, files.handle):   # Phase 12: clipboard history, watches, file search
+        done = phase12(t, live)
+        if done is not None or _turn.get('extra') != attached: return done
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass
@@ -650,6 +663,17 @@ def due_late(row, now=None):
 
 
 def fire(identifier, now=None):
+    try:
+        return _fire(identifier, now)
+    except Exception as e:   # Phase 12: "tell me if my scheduled routine fails"
+        if A['pref']('jarvisNotifyFailures', False):
+            from . import monitor
+            row = next((r for r in jobs() if r['id'] == identifier), None)
+            monitor.alert('Routine failed', f"{job_label(row) if row else 'A scheduled routine'} didn't finish: {str(e)[:120]}")
+        raise
+
+
+def _fire(identifier, now=None):
     row = next((r for r in jobs() if r['id'] == identifier), None)
     if not row: return None
     now = _now() if now is None else now
@@ -682,8 +706,10 @@ def fire(identifier, now=None):
 
 
 def deliver(title, text):
-    A['osa']('on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"\nend run', 'Jarvis · ' + title, text[:240])
-    if A['pref']('speak', True):
+    from . import monitor
+    quiet = monitor.quiet_now()
+    A['osa']('on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)' + ('' if quiet else ' sound name "Glass"') + '\nend run', 'Jarvis · ' + title, text[:240])
+    if A['pref']('speak', True) and not quiet:   # quiet hours: a silent notification only
         spoken = re.sub(r'[*_`#]', '', text)
         subprocess.run(['/usr/bin/say', '-r', str(int(A['pref']('voiceRate', 196))), spoken], capture_output=True, timeout=180)
 

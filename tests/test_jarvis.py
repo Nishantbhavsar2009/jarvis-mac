@@ -1214,6 +1214,107 @@ class JarvisTests(unittest.TestCase):
         with patch.object(jarvis, 'weather', return_value=''), patch.object(jarvis, 'calendar_today', return_value=''), patch.object(jarvis, 'tasks_today', return_value=''):
             self.assertIn('Email: 1 may need a reply (Ms Rao); 1 promotions skipped.', jarvis.briefing())
 
+    # --- Phase 12 ------------------------------------------------------------------------
+    def home_env(self):
+        self.phase3_env()
+        home = patch.object(self.a, 'HOME', self.root.name); home.start(); self.addCleanup(home.stop)
+        for d in ('Downloads', 'Documents'): os.makedirs(Path(self.root.name) / d, exist_ok=True)
+        return Path(self.root.name)
+
+    def test_file_search_builds_spotlight_queries(self):
+        home = self.home_env()
+        from jarvis import files
+        hit = home / 'Documents' / 'Admissions essay.pdf'; hit.write_text('x')
+        with patch.object(files.subprocess, 'run', return_value=unittest.mock.MagicMock(stdout=str(hit) + '\n' + str(home / 'Library' / 'cache.pdf') + '\n')) as run:
+            reply = self.a.fast('find the PDF I downloaded three days ago')
+            args = run.call_args.args[0]
+            self.assertEqual(args[:3], ['/usr/bin/mdfind', '-onlyin', str(home / 'Downloads')])
+            self.assertIn('kMDItemContentType == "com.adobe.pdf"', args[3]); self.assertIn('kMDItemDateAdded >= $time.iso(', args[3])
+            self.assertTrue(reply.startswith('1. Admissions essay.pdf in ~/Documents'), reply)                # Library results are left out
+            self.a.fast('where is that screenshot I took this morning')
+            self.assertIn('kMDItemIsScreenCapture == 1', run.call_args.args[0][3]); self.assertIn('kMDItemContentCreationDate', run.call_args.args[0][3])
+            self.a.fast('find the presentation I edited yesterday')
+            self.assertIn('public.presentation', run.call_args.args[0][3]); self.assertIn('kMDItemContentModificationDate', run.call_args.args[0][3])
+            self.a.fast('find the document containing the phrase quarterly roadmap')
+            self.assertEqual(run.call_args.args[0][-1], 'kMDItemTextContent == "*quarterly roadmap*"cd')
+            self.assertEqual(self.a.fast('show 1 in Finder'), 'Showing Admissions essay.pdf.')
+            self.assertEqual(run.call_args.args[0], ['/usr/bin/open', '-R', str(hit)])
+        (home / 'Downloads' / 'syllabus.pdf').write_text('x')
+        self.assertTrue(self.a.fast('show me recently downloaded files').startswith('1. syllabus.pdf in ~/Downloads'))
+        self.assertEqual(self.calls, [])
+
+    def test_clipboard_keeps_text_skips_secrets_and_searches(self):
+        self.home_env()
+        from jarvis import clipboard
+        self.assertFalse(clipboard.capture('hello'))                                              # off until turned on
+        reply, lines = self.output(self.a.fast, 'turn on clipboard history')
+        self.assertIn('⚙ jarvisClipboard true', lines)
+        for text in ('482913', '4111 1111 1111 1111', 'sk-ant-abcdefghijklmnop1234', 'Tr0ub4dor&3xQ!', '-----BEGIN RSA PRIVATE KEY-----\nabc'):
+            self.assertFalse(clipboard.capture(text), text)
+        self.assertFalse(clipboard.capture('my vault note', '1Password'))
+        self.assertTrue(clipboard.capture('https://github.com/Nishantbhavsar2009/jarvis-mac', 'Arc'))
+        self.assertTrue(clipboard.capture('def bubble_sort(items):\n    return sorted(items)', 'Code'))
+        self.assertFalse(clipboard.capture('def bubble_sort(items):\n    return sorted(items)', 'Code'))   # same as last: not twice
+        self.assertIn('1. “def bubble_sort(items): return sorted(items)” from Code', self.a.fast('find the code snippet with bubble sort'))
+        with patch.object(clipboard.subprocess, 'run') as pbcopy:
+            self.assertTrue(self.a.fast('copy item 1 back').startswith('Copied back: “def bubble_sort'))
+        self.assertEqual(pbcopy.call_args.kwargs['input'], 'def bubble_sort(items):\n    return sorted(items)')
+        self.assertIn('needs an AI to read that clipboard item', self.a.fast('summarize clipboard item 1'))
+        self.assertEqual(self.a.fast('clear my clipboard history'), 'Clear your whole clipboard history? Say “yes” to confirm.')
+        self.assertEqual(len(clipboard.rows()), 2)
+        self.assertEqual(self.a.fast('yes'), 'Clipboard history cleared.')
+        self.assertEqual(clipboard.rows(), [])
+        self.prefs({'client': 'pi', 'jarvisClipboard': True, 'jarvisPrivacy': True})
+        self.assertFalse(clipboard.capture('anything at all'))                                    # privacy mode: nothing collected
+        self.assertEqual(self.calls, [])
+
+    def test_watches_for_downloads_files_folders_and_processes(self):
+        home = self.home_env()
+        from jarvis import monitor
+        self.assertIn("don't see a download in progress", self.a.fast('tell me when this download finishes'))
+        part = home / 'Downloads' / 'big-video.mp4.crdownload'; part.write_text('x')
+        self.assertEqual(self.a.fast('tell me when this download finishes'), "I'll tell you when big-video.mp4 finishes downloading.")
+        (w,) = monitor.watches()
+        plist = __import__('plistlib').loads((Path(self.root.name) / 'launchagents' / f"com.jarvis.watch.{w['id']}.plist").read_bytes())
+        self.assertEqual(plist['WatchPaths'], [str(home / 'Downloads')])                          # macOS wakes it, nothing polls
+        with patch.object(jarvis, 'deliver') as deliver:
+            monitor.fire(w['id']); deliver.assert_not_called()                                    # still downloading
+            part.rename(home / 'Downloads' / 'big-video.mp4'); monitor.fire(w['id'])
+        deliver.assert_called_once_with('Download finished', 'big-video.mp4 has finished downloading.')
+        self.assertEqual(monitor.watches(), [])
+        doc = home / 'Documents' / 'notes.txt'; doc.write_text('v1')
+        with patch.object(jarvis, 'capture', return_value={'app': 'TextEdit', 'title': 'notes', 'doc': 'file://' + str(doc)}):
+            self.assertEqual(self.a.fast('tell me when this file changes'), "I'll tell you when notes.txt changes.")
+        self.assertEqual(self.a.fast('what are you watching?'), 'Watching: changes to notes.txt.')
+        with patch.object(jarvis.subprocess, 'Popen') as popen, patch.object(monitor.subprocess, 'run', return_value=unittest.mock.MagicMock(stdout='4242\n')):
+            self.assertEqual(self.a.fast('tell me when ffmpeg finishes'), "I'll tell you when ffmpeg finishes.")
+        self.assertIn("can't reliably tell when Safari stops responding", self.a.fast('tell me if Safari stops responding'))
+        self.assertIsNone(monitor.handle('tell me when codex is done', False))                    # Atticus's own watcher handles agents
+        from jarvis import safety
+        safety.stop_local()
+        self.assertEqual(monitor.watches(), [])                                                   # stop everything cancels watches
+
+    def test_quiet_hours_make_alerts_silent(self):
+        self.home_env()
+        from jarvis import monitor
+        reply, lines = self.output(self.a.fast, 'set quiet hours from 10 pm to 7 am')
+        self.assertEqual(lines, ['⚙ jarvisQuietStart 22:00', '⚙ jarvisQuietEnd 07:00'])
+        self.prefs({'client': 'pi', 'jarvisQuietStart': '22:00', 'jarvisQuietEnd': '07:00'})
+        late = time.mktime((2026, 11, 30, 23, 30, 0, 0, 0, -1)); noon = time.mktime((2026, 11, 30, 12, 0, 0, 0, 0, -1))
+        self.assertTrue(monitor.quiet_now(late)); self.assertFalse(monitor.quiet_now(noon))
+        with patch.object(monitor, 'quiet_now', return_value=True):
+            jarvis.deliver('Test', 'Hello')
+        self.assertFalse(any(c.args[0][:1] == ['/usr/bin/say'] for c in jarvis.subprocess.run.call_args_list))   # no speech in quiet hours
+
+    def test_routine_failures_are_reported_when_asked(self):
+        self.home_env()
+        self.prefs({'client': 'pi', 'jarvisNotifyFailures': True})
+        row = jarvis.add_job({'do': 'briefing', 'kind': 'daily', 'h': 9, 'm': 50})
+        with patch.object(jarvis, '_fire', side_effect=RuntimeError('weather service down')), patch.object(jarvis.monitor if hasattr(jarvis, 'monitor') else __import__('jarvis.monitor').monitor, 'alert') as alert:
+            with self.assertRaises(RuntimeError): jarvis.fire(row['id'])
+        alert.assert_called_once()
+        self.assertIn("didn't finish: weather service down", alert.call_args.args[1])
+
 
 if __name__ == '__main__':
     unittest.main()

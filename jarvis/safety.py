@@ -76,6 +76,8 @@ def stop_local():
                 try: os.kill(pid, signal.SIGTERM)
                 except OSError: pass
     j._save(PIDS, [])
+    from . import monitor
+    monitor.cancel_all()   # watches are ongoing waits too: stopped, not resumed later
     subprocess.run(['/usr/bin/killall', 'say'], capture_output=True)   # a spoken briefing or follow-up stops mid-sentence
     return now
 
