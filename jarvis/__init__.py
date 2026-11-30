@@ -244,11 +244,21 @@ def install(g):
     perf.install(g)     # Claude starts in an empty folder; instant answers don't wait for the screen read
     voice.install(g)    # dictation cleanup stays local unless jarvisAIDictation is on
     safety.install(g)   # privacy and hard rules wrap everything else
+    if not os.environ.get('ATTICUS_DIR'):   # Phase 15: the hourly proactive timer matches its switch (one stat)
+        from . import proactive
+        try: proactive.ensure()
+        except Exception as e: log_error('proactive ensure', e)
     if sys.argv[1:] == ['--jarvis-stop']:   # Atticus.app's stop shortcut: the Python side of "stop everything"
         safety.stop_local(); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-trigger'] and len(sys.argv) in (3, 4):   # Atticus.app: an app came forward, or the Mac unlocked
-        from . import reminders
+        from . import reminders, proactive
+        if sys.argv[2] == 'unlock':
+            try: proactive.on_unlock()
+            except Exception as e: log_error('proactive unlock', e)
         reminders.fire_event(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else ''); sys.exit(0)
+    if sys.argv[1:] == ['--jarvis-proactive']:   # launchd, hourly: Phase 15 checks (local rules, no AI)
+        from . import proactive
+        proactive.tick(); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-clip']:   # Atticus.app: newly copied text on stdin (Phase 12)
         from . import clipboard
         clipboard.main_capture(); sys.exit(0)
@@ -462,6 +472,9 @@ def personal(text):
     if done is not None: return done
     done = system.handle(t, live)   # diagnostics and battery: measured locally, no AI
     if done is not None: return done
+    from . import proactive
+    done = proactive.handle(t, live)   # Phase 15: proactive alert settings
+    if done is not None: return done
 
     m = NOTE_SET.fullmatch(t)
     if m and not re.match(r"how to\b", m[1], re.I):
@@ -541,7 +554,7 @@ import uuid
 JOBS = 'jarvis-jobs.json'
 ACTIVITY = 'jarvis-activity.json'
 PENDING = 'jarvis-pending.json'
-LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600}   # how late a missed run (Mac asleep) may still happen
+LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600, 'proactive-event': 300}   # how late a missed run (Mac asleep) may still happen
 NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
        'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'fifty': 50, 'ninety': 90,
        'a couple of': 2, 'couple of': 2, 'a few': 3, 'few': 3}
@@ -620,7 +633,7 @@ def jobs():
 
 
 def job_label(row):
-    what = {'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
+    what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
             'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
     if row['kind'] == 'weekly':
         return f"Every {WEEKDAYS_FULL[row['wd']].capitalize()} at {fmt_clock(row['h'], row['m'])}: {what}"
@@ -720,6 +733,10 @@ def _fire(identifier, now=None):
     elif row['do'] == 'mode':
         from . import workspace
         title, text = row['mode'][0].upper() + row['mode'][1:], workspace.enter(row['mode'], scheduled=True) or f"{row['mode']} has no steps."
+    elif row['do'] == 'proactive-event':
+        from . import proactive
+        remove_job(identifier); proactive.event_due(row)
+        return row['text']
     elif row['do'] == 'remind':
         from . import reminders
         reminders.deliver('Reminder', row['text'][0].upper() + row['text'][1:] + '.')
@@ -897,7 +914,7 @@ def phase3(t, live):
 
     if LEAVING.fullmatch(t):
         if live: return None
-        snap = capture(); remember_activity(snap)
+        snap = {**capture(), 'leaving': True}; remember_activity(snap)
         saved = ''
         if snap['app'] and snap['app'] not in SKIP_SAVE:
             A['osa'](f'tell application "System Events" to tell process "{A["osa_quote"](snap["app"])}" to if frontmost then keystroke "s" using command down', timeout=5)
@@ -947,7 +964,7 @@ def phase3(t, live):
 
     if LIST_JOBS.fullmatch(t):
         A['fast'].cmds = []
-        rows = jobs()
+        rows = [r for r in jobs() if r['do'] != 'proactive-event']   # automatic heads-ups aren't your routines
         others = len(A['routines']()) if callable(A.get('routines')) else 0
         tail = f" You also have {others} AI routine{'s' if others != 1 else ''} in Settings → General." if others else ''
         if not rows: return 'Nothing is scheduled.' + tail
@@ -955,7 +972,7 @@ def phase3(t, live):
 
     m = REMOVE_JOB.fullmatch(t)
     if m and jobs():
-        words = _key(m[1]); rows = jobs()
+        words = _key(m[1]); rows = [r for r in jobs() if r['do'] != 'proactive-event']
         numbered = re.fullmatch(r"(?:number |routine )?(\d+)", words)
         hits = [rows[int(numbered[1]) - 1]] if numbered and 0 < int(numbered[1]) <= len(rows) else \
                [r for r in rows if set(words.split()) - {'my', 'the', 'routine'} <= set(_key(job_label(r)).split())]

@@ -41,7 +41,12 @@ def save_triggers(rows):
     j = _j()
     j._save(TRIGGERS, rows)
     j._save(INDEX, {'apps': sorted({t['target'].lower() for t in rows if t['kind'] == 'app'}),
-                    'projects': any(t['kind'] == 'project' for t in rows), 'unlock': any(t['kind'] == 'unlock' for t in rows)})
+                    'projects': any(t['kind'] == 'project' for t in rows), 'unlock': any(t['kind'] == 'unlock' for t in rows) or proactive_unlock()})
+
+
+def proactive_unlock():
+    from . import proactive
+    return proactive.enabled('resume')
 
 
 def add_trigger(kind, target, text, snap=None):

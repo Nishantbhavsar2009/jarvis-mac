@@ -1356,6 +1356,122 @@ class JarvisTests(unittest.TestCase):
             self.a.fast('find the document containing the phrase say "hi" there')
         self.assertEqual(run.call_args.args[0][-1], 'kMDItemTextContent == "*say \\"hi\\" there*"cd')
 
+    # --- Phase 15: proactive intelligence ---------------------------------------------------------------
+    def proactive_env(self, prefs=None):
+        from jarvis import proactive
+        self.prefs({'client': 'pi', **(prefs or {})})
+        self.shown = []
+        osa = lambda script, *args, **kw: (self.shown.append(args) if 'display notification' in script else None) or ''
+        for patcher in (patch.dict(self.a.__dict__, {'osa': osa}), patch.object(jarvis, 'A', vars(self.a)),
+                        patch.object(jarvis.subprocess, 'run', return_value=unittest.mock.Mock(returncode=0, stdout=''))):
+            patcher.start(); self.addCleanup(patcher.stop)
+        return proactive
+
+    def test_proactive_alerts_follow_the_rules(self):
+        from jarvis import safety
+        p = self.proactive_env({'jarvisQuietStart': '22:00', 'jarvisQuietEnd': '07:00'})
+        noon = time.mktime((2026, 12, 1, 12, 0, 0, 0, 0, -1)); night = noon + 11 * 3600
+        with patch.object(jarvis, 'deliver') as spoken:
+            self.assertTrue(p.alert('deadlines', 'Due today', 'x', 'normal', True, noon))
+            self.assertFalse(p.alert('deadlines', 'Due today', 'x', 'normal', True, noon + 60))     # once a day
+            self.assertFalse(p.alert('email', 'Emails', 'x', 'low', False, night))                 # quiet hours drop low
+            self.assertTrue(p.alert('event-a', 'Coming up', 'x', 'high', False, night))            # high still shows, silently
+            self.assertTrue(p.alert('a', 't', 'x', 'normal', False, noon + 120))
+            self.assertFalse(p.alert('b', 't', 'x', 'normal', False, noon + 180))                  # 3 an hour at most
+            self.assertTrue(p.alert('event-b', 't', 'x', 'high', False, noon + 240))               # urgent ones aren't capped
+            spoken.assert_not_called()                                                             # speech is opt-in
+        self.assertEqual(self.shown[0], ('Jarvis · Due today', 'x'))
+        self.prefs({'client': 'pi', 'jarvisPrivacy': True})
+        self.assertFalse(p.alert('resume', 't', 'x', 'normal', False, noon + 7200))               # privacy mode: nothing
+        self.assertTrue(p.alert('system-memory', 't', 'x', 'high', True, noon + 7200))            # except critical system warnings
+        self.prefs({'client': 'pi'})
+        with patch.object(safety, 'stopped_at', return_value=noon + 7000):
+            self.assertFalse(p.alert('c', 't', 'x', 'normal', False, noon + 7300))                # "stop everything" pauses an hour
+        self.assertEqual(p.handle('pause alerts for 2 hours', False), 'Proactive alerts paused for 2 hours.')
+        self.assertFalse(p.alert('d', 't', 'x', 'normal', False))
+
+    def test_proactive_speech_needs_opt_in_and_focus_off(self):
+        p = self.proactive_env({'jarvisProactiveSpeak': True})
+        with patch.object(jarvis, 'deliver') as spoken:
+            with patch.object(p, 'focus_on', return_value=None): p.alert('event-1', 't', 'x', 'high')   # Focus unknown: silent
+            with patch.object(p, 'focus_on', return_value=True): p.alert('event-2', 't', 'x', 'high')
+            spoken.assert_not_called()
+            with patch.object(p, 'focus_on', return_value=False): p.alert('event-3', 't', 'x', 'high')
+            spoken.assert_called_once()
+
+    def test_event_heads_up_is_one_exact_timer_not_polling(self):
+        import datetime as dt
+        p = self.proactive_env()
+        from jarvis import agenda
+        now = time.time(); start = dt.datetime.fromtimestamp(now + 40 * 60).astimezone().replace(microsecond=0)
+        evs = [{'title': 'Physics class', 'start': start, 'end': start + dt.timedelta(hours=1), 'all_day': False, 'id': '1'},
+               {'title': 'Holiday', 'start': start, 'end': start, 'all_day': True, 'id': '2'}]
+        with patch.object(agenda, 'events', return_value=evs):
+            self.assertEqual(p.plan_event_alerts(now), 1)
+            self.assertEqual(p.plan_event_alerts(now + 60), 0)                       # the next hourly check doesn't duplicate it
+        row = next(r for r in jarvis.jobs() if r['do'] == 'proactive-event')
+        self.assertAlmostEqual(row['at'], start.timestamp() - 600, delta=1)
+        self.assertEqual(jarvis.LIST_JOBS.fullmatch('list my routines') and self.a.fast('list my routines'), 'Nothing is scheduled.')
+        jarvis.fire(row['id'], now=row['at'] + 5)
+        self.assertEqual(self.shown[-1][0], 'Jarvis · Coming up'); self.assertIn('Physics class starts at', self.shown[-1][1])
+        self.assertFalse(any(r['do'] == 'proactive-event' for r in jarvis.jobs()))
+        with patch.object(agenda, 'events', return_value=agenda.NEED): self.assertEqual(p.plan_event_alerts(now), 0)
+
+    def test_welcome_back_only_after_im_leaving(self):
+        p = self.proactive_env()
+        now = time.time()
+        jarvis._save(jarvis.ACTIVITY, [{'t': now - 3600, 'app': 'Safari', 'title': 'Essay draft'}])
+        p.on_unlock(now); self.assertEqual(self.shown, [])                           # an ordinary request isn't a break
+        jarvis._save(jarvis.ACTIVITY, [{'t': now - 3600, 'app': 'Safari', 'title': 'Essay draft', 'leaving': True}])
+        p.on_unlock(now); p.on_unlock(now + 60)
+        self.assertEqual(len(self.shown), 1); self.assertIn('“Essay draft”', self.shown[0][1])
+        from jarvis import reminders
+        reminders.save_triggers([])
+        self.assertTrue(jarvis._load(reminders.INDEX, {})['unlock'])                # the app wakes Python on unlock for this
+        self.output(p.handle, 'turn off resume suggestions', False)
+        self.assertFalse(jarvis._load(reminders.INDEX, {})['unlock'])
+
+    def test_system_warnings_and_morning_deadlines(self):
+        p = self.proactive_env()
+        from jarvis import system, reminders
+        morning = time.mktime((2026, 12, 1, 9, 0, 0, 0, 0, -1))
+        with patch.object(system, 'memory', return_value={'pressure': 'high (critical)'}), \
+             patch.object(system, 'storage', return_value={'free': 5e9}), patch.object(system, 'thermal', return_value={'state': 'nominal'}):
+            p.check_system(morning); p.check_system(morning + 3600)
+        self.assertEqual([s[0] for s in self.shown], ['Jarvis · Memory is critical', 'Jarvis · Storage nearly full'])
+        with patch.object(reminders, 'reminders_list', return_value=[('Submit form', 'today'), ('Call bank', '')]) as rl:
+            p.check_deadlines(morning); p.check_deadlines(morning + 3600)
+        rl.assert_called_once()                                                      # once it's said, no more Reminders reads today
+        self.assertIn('2 tasks due today or overdue: Submit form, Call bank.', self.shown[-1][1])
+        from jarvis import comms
+        self.prefs({'client': 'pi', 'jarvisProactiveEmail': True})
+        with patch.object(comms, 'scan', return_value=[{'kind': 'needs-reply', 'from': 'Ms Rao', 'subject': 'Project', 'replied': False}]) as scan:
+            with patch.object(p, 'running', return_value=False): p.check_email(morning + 7 * 3600)
+            scan.assert_not_called()                                                 # Mail closed: never opened for this
+            with patch.object(p, 'running', return_value=True): p.check_email(morning + 7 * 3600)
+        self.assertIn('Ms Rao (Project)', self.shown[-1][1])
+
+    def test_proactive_switches_and_hourly_timer(self):
+        import plistlib
+        p = self.proactive_env()
+        p.ensure()
+        job = plistlib.loads(Path(p.plist_path()).read_bytes())
+        self.assertEqual(job['ProgramArguments'][-1], '--jarvis-proactive'); self.assertEqual(job['StartInterval'], 3600)
+        said, lines = self.output(self.a.fast, 'turn off proactive alerts')
+        self.assertIn('Proactive help is off', said); self.assertIn('⚙ jarvisProactive false', lines)
+        self.assertFalse(os.path.exists(p.plist_path()))
+        self.assertEqual(self.a.fast('what alerts are on'), 'Proactive help is off.')
+        self.output(self.a.fast, 'turn on proactive alerts')
+        self.assertTrue(os.path.exists(p.plist_path()))
+        said, lines = self.output(self.a.fast, 'turn on email follow-ups')
+        self.assertIn('⚙ jarvisProactiveEmail true', lines)
+        self.assertTrue(self.a.fast('what alerts are on').startswith('On: events, deadlines, system, resume, email.'))
+        with patch.object(p, 'plan_event_alerts', side_effect=RuntimeError('calendar broke')), patch.object(p, 'check_system') as cs:
+            p.tick()
+        cs.assert_called_once()                                                      # one broken check doesn't stop the others
+        self.assertIn('proactive events: RuntimeError', (Path(self.root.name) / 'jarvis-errors.log').read_text())
+        self.assertEqual(self.calls, [])                                             # never AI
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -55,7 +55,8 @@ Most idle CPU is the always-on wake-word recognizer (upstream Atticus). Turning 
   in Atticus.swift and small marked hooks). Everything else is in the `jarvis/` package (19 modules) and its tests.
 - `jarvis/__init__.py` (~1,300 lines) holds Phases 1-4; splitting it would be tidier but risky for little gain right now.
 - No third-party dependencies: Python standard library, macOS tools and Atticus. Nothing to patch or audit externally.
-- Upstream sync verified on real new upstream commits (dry run): see the result line in the commit message for this phase.
+- Upstream sync verified on 2 real new upstream commits (dry run): clean merge, no new test failures, app compiled and
+  self-tested; nothing installed.
 - Rollback script syntax checked; it asks before changing anything.
 
 ## Limitations

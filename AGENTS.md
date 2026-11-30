@@ -111,6 +111,12 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     default; a damaged SQLite db becomes `NAME.corrupt-<time>` and is recreated. `LEAD` strips spoken fillers ("I mean, just",
     "and tell me what…") before matching. `quick.chat`: greetings, who/how are you, open settings, "is Claude working",
     trig/sqrt/log, all local. Report: docs/jarvis-phase14-audit.md.
+  - `jarvis/proactive.py` (Phase 15): hourly launchd `com.jarvis.proactive` → `--jarvis-proactive` (`tick`: event heads-ups as
+    scheduler once-jobs `do: proactive-event`, hidden from "list my routines"; morning due-today; system warnings; email only
+    while Mail runs) and the unlock trigger (`on_unlock`: "welcome back" only after "I'm leaving", snapshot `leaving: True`;
+    the trigger index's `unlock` is also true while resume is on). `alert()` enforces pause, stop (1 h), privacy, quiet hours,
+    once-a-day, `jarvisProactiveMaxPerHour`; speech only with `jarvisProactiveSpeak` and Focus readably off. Switches:
+    jarvisProactive + Events/Deadlines/System/Resume/Email. `ensure()` keeps the plist in step with the switch. docs/jarvis-phase15.md.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -186,5 +192,4 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 12: File search, clipboard history and monitoring** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase12.md.
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
-- [ ] Phase 15: Proactive intelligence (authorized by Nishant 2026-11-30): zero AI while waiting, native events and cheap
-  scheduled checks, quiet hours/priorities/frequency limits, respects Focus, stop everything and privacy mode, never acts on its own.
+- [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.
