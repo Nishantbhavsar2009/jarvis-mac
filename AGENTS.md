@@ -59,6 +59,11 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - Memory saver (`perf.py`, `jarvisMemorySaver`, default off): wraps `start_ai` so the ~340 MB key-down Claude worker is
     skipped when macOS reports memory pressure (sysctl, ms) or always with the saver on ("turn on memory saver"); `run()`
     then starts one only when an AI is really needed (+~1 s). Measured: idle ~70 MB; local asks 0.06-0.09 s.
+  - Hide when done (`jarvisHideWhenDone`, default on; Settings row above "Automatically minimize the box"): Swift
+    `JarvisSafety.taskDone()` is one hook line at the top of `followUpSoon()` (both finish paths call it right before
+    `hide`; upstream tests copy `hide()` and the finish code into harnesses, so don't hook those). Actions hide after 1.5 s,
+    spoken answers 1.5 s after the voice ends (1 s checks only while reading), unspoken answers after max(4, chars/15) s.
+    Voice switches in `quick.switches`: "turn off/on reading answers aloud" (`⚙ speak`), "keep the box open"/"hide when done".
   - `jarvis/quick.py` (Phase 7.5): instant date/time answers.
   - Speed (Phase 7.5): per-ask "answer quickly"/"think deeply" (`_turn['speed']` → wrapped `ask_model`), voice modes set
     Atticus's `routing` (cheapest/balanced/capable), `jarvisLocalOnly` blocks cloud AI.
@@ -149,7 +154,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - Permission guidance must name the app as System Settings shows it: use `LISTED` ("Jarvis (listed as Atticus)", the word
   joiner keeps "Atticus" through the display-name swap).
 - Name: Swift `loadPage()` and menu `title()` swap "Atticus"→"Jarvis"; Python `say()` does it for spoken/shown text.
-- Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI,
+- Upstream edits (all marked): atticus.py hooks (install, `run_pi` stream line); build.sh copy line; Atticus.swift `Prefs.defaults`, `--jarvis-stop` CLI, the `followUpSoon()` hide hook,
   `apply()` hook, the `hints` vocabulary line and the `JarvisSafety` block at the end; ui/ui.html `⌬` line; ui/settings.html "Jarvis brains" group
   (`data-jarvis` keeps Atticus's voice-settings reader off it) and the Privacy mode row.
 

@@ -48,6 +48,12 @@ WHO = re.compile(r"who are you|what are you|what can you do|what(?:'s| is) your 
 HOW = re.compile(r"how are you(?: doing| today)?|how(?:'s| is) it going", re.I)
 SETTINGS = re.compile(r"(?:open|show)(?: me)? (?:your |the |jarvis |atticus |attica |my jarvis )?settings(?: window)?", re.I)
 BRAIN_OK = re.compile(r"is (claude|codex|chat\s?gpt) (?:working|available|down|ok(?:ay)?|online|up)", re.I)
+SPEAK_OFF = re.compile(r"(?:turn off|disable|stop) (?:reading (?:the |your )?answers(?: aloud| out loud)?|speaking (?:the |your )?answers|voice answers|reading aloud|reading out loud)|"
+                       r"(?:don'?t|do not) (?:read|speak) (?:the |your )?answers(?: aloud| out loud)?|(?:just )?show (?:the )?answers(?: only)?|text only(?: answers)?", re.I)
+SPEAK_ON = re.compile(r"(?:turn on|enable|start) (?:reading (?:the |your )?answers(?: aloud| out loud)?|speaking (?:the |your )?answers|voice answers|reading aloud|reading out loud)|"
+                      r"read (?:the |your )?answers (?:aloud|out loud)|speak (?:the |your )?answers(?: aloud| out loud)?|talk to me again", re.I)
+HIDE_OFF = re.compile(r"(?:turn off|disable|stop) (?:auto[- ]?hide|hiding the box|minimi[sz]ing (?:the box )?when (?:done|finished))|keep the box open(?: after (?:tasks|answers))?", re.I)
+HIDE_ON = re.compile(r"(?:turn on|enable) auto[- ]?hide|(?:hide|minimi[sz]e) (?:the box |yourself )?(?:when|after) (?:you'?re |you are |it'?s )?(?:done|finished)(?: with (?:a |the )?task)?", re.I)
 TRIG = re.compile(r"what(?:'s| is) (?:the )?(sine|cosine|tangent|sin|cos|tan) (?:of )?(-?\d+(?:\.\d+)?)\s*(degrees?|radians?)?|"
                   r"what(?:'s| is) (?:the )?square root of (\d+(?:\.\d+)?)|what(?:'s| is) (?:the )?(?:log|logarithm) (?:of )?(\d+(?:\.\d+)?)", re.I)
 
@@ -96,8 +102,24 @@ def chat(t, now):
     return None
 
 
+def switches(t):
+    """Read answers aloud and hide-when-done, by voice: Atticus.app applies the ⚙ line before showing the reply."""
+    for pattern, key, on, said in ((SPEAK_OFF, 'speak', False, "Okay, I'll only show answers from now on."),
+                                   (SPEAK_ON, 'speak', True, "I'll read answers aloud again."),
+                                   (HIDE_OFF, 'jarvisHideWhenDone', False, "The box will stay up after tasks, like before."),
+                                   (HIDE_ON, 'jarvisHideWhenDone', True, "I'll tuck the box away as soon as each task is done.")):
+        if pattern.fullmatch(t):
+            import jarvis
+            print(f"⚙ {key} {'true' if on else 'false'}", flush=True); jarvis.A['save_pref'](key, on)
+            return said
+    return None
+
+
 def handle(t, live, now=None):
     now = now or datetime.datetime.now()
+    if not live:
+        said = switches(t)
+        if said: return said
     today = now.date()
     if live and SETTINGS.fullmatch(t): return None   # opening a window waits for the final words
     said = chat(t, now)

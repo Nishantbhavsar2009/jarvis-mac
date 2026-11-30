@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -3495,6 +3495,7 @@ final class App: NSObject, WKScriptMessageHandler {
         if s?.play() == true { cueSound = s; cueEnds = max(cueEnds, Date().addingTimeInterval((s?.duration ?? 0) + 0.3)) }
     }
     func followUpSoon() {   // hands-free: listen again right when the done sound ends, not on the next 1 s tick
+        JarvisSafety.taskDone()   // JARVIS: hide the box soon after a task (both finish paths call this just before hide)
         guard followUp else { return }
         if !Prefs.bool("speak") { js("quietListen", true) }   // show it with the done sound; the mic opens as the sound ends
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, cueEnds.timeIntervalSinceNow) + 0.05) { [weak self] in self?.wakeTick() }
@@ -10482,6 +10483,22 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     @objc func togglePrivacy() { settings.apply("jarvisPrivacy", !Prefs.bool("jarvisPrivacy")) }
 
     // Phase 6: words Jarvis wants both speech engines to expect (written by jarvis/voice.py).
+    // After a task: actions and spoken answers hide 1.5 s after they finish (hide() waits for the voice); an unspoken answer
+    // stays long enough to read. Never longer than Atticus's own delay; hovering, pinning or typing still keeps the box up.
+    static func taskDone() {
+        guard Prefs.bool("jarvisHideWhenDone") else { return }
+        let n = app.answer.count
+        if n > 0 && Prefs.bool("speak") { hideAfterVoice(gen: app.gen) }   // hide() skips the box while it reads aloud
+        else { app.hide(after: n == 0 ? 1.5 : max(4, min(30, Double(n) / 15))) }   // unspoken answers stay long enough to read
+    }
+
+    static func hideAfterVoice(gen: Int, waited: Double = 0) {   // checks once a second only while an answer is being read
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard app.gen == gen, waited < 600 else { return }   // a new ask took the box, or a very long read
+            if app.voice != nil || app.voiceAhead != nil { hideAfterVoice(gen: gen, waited: waited + 1) } else { app.hide(after: 1.5) }
+        }
+    }
+
     static func vocabulary() -> [String] {
         let path = (Prefs.path as NSString).deletingLastPathComponent + "/jarvis-vocabulary.json"
         return ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [String] ?? []).filter { $0.count <= 40 }.prefix(150).map { $0 }

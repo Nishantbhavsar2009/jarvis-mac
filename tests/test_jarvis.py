@@ -1487,6 +1487,18 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual(len(started), 2)
         self.assertIn(perf.memory_pressured(), (True, False))                             # the real sysctl read works
 
+    def test_speech_and_hide_when_done_switches(self):
+        f = self.a.fast
+        for words, line in (('turn off reading answers aloud', '⚙ speak false'), ("don't read answers aloud", '⚙ speak false'),
+                            ('just show answers', '⚙ speak false'), ('read answers aloud', '⚙ speak true'),
+                            ('turn on voice answers', '⚙ speak true'), ('keep the box open', '⚙ jarvisHideWhenDone false'),
+                            ("minimize when you're done", '⚙ jarvisHideWhenDone true'), ('turn off auto hide', '⚙ jarvisHideWhenDone false')):
+            said, lines = self.output(f, words)
+            self.assertIn(line, lines, words); self.assertTrue(said, words)
+        self.assertFalse(json.loads(Path(self.a.PREFS).read_text())['jarvisHideWhenDone'])
+        self.assertNotEqual(self.output(f, 'stop talking')[1][:1], ['⚙ speak false'])   # Atticus's own "stop talking" is untouched
+        self.assertEqual(self.calls, [])
+
 
 if __name__ == '__main__':
     unittest.main()
