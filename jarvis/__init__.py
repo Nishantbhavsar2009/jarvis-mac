@@ -169,10 +169,12 @@ def install(g):
     def fast(text):
         t = ' '.join(str(text or '').split())
         from . import perf, knowledge
+        attached = _turn.get('extra')
         mine = personal(t)
         if mine is not None:
             perf.answered.set()
             return mine
+        if _turn.get('extra') != attached: return None   # data was just attached for an AI brain ("yes" to consent): no instant reply
         if knowledge.capturing(): return None   # brainstorming: half-heard words must never act through Atticus's commands
         m = SPEED_MODE.fullmatch(t)
         if m and not os.environ.get('ATTICUS_LIVE') == '1':
@@ -401,6 +403,9 @@ def personal(text):
     attached = _turn.get('extra')
     done = knowledge.handle(t, live)   # Phase 8: scratchpad (first: it owns everything said while open), capture, search
     if done is not None or knowledge.capturing() or _turn.get('extra') != attached: return done   # new data attached: an AI brain answers
+    from . import comms
+    done = comms.handle(t, live)       # Phase 11: email and WhatsApp intelligence (AI only after a spoken yes)
+    if done is not None or _turn.get('extra') != attached: return done
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass
@@ -772,7 +777,11 @@ def reminders_today():
 def briefing(now=None):
     hour = time.localtime(_now() if now is None else now).tm_hour
     hello = 'Good morning, sir.' if hour < 12 else 'Good afternoon, sir.' if hour < 18 else 'Good evening, sir.'
-    return ' '.join(x for x in [hello, weather(), calendar_today(now), tasks_today()] if x)
+    email = ''
+    if A['pref']('jarvisBriefingEmail', False):   # off by default: it reads Mail (macOS asks once)
+        from . import comms
+        email = comms.briefing_line()
+    return ' '.join(x for x in [hello, weather(), calendar_today(now), tasks_today(), email] if x)
 
 
 def tasks_today():

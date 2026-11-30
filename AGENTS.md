@@ -87,6 +87,13 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     use; goodnight mode works out of the box (tomorrow's schedule + tasks, pause music). Scheduling reuses the Jarvis scheduler.
   - `jarvis/shortcuts.py` (Phase 10): `shortcuts list/run`. One-time spoken approval per shortcut (`jarvis-shortcuts.json`);
     names suggesting send/buy/delete ask every time and never run inside modes; blocked in privacy/local-only mode.
+  - `jarvis/comms.py` (Phase 11): Mail via AppleScript (bulk headers, bodies only for candidates; fixed-rule classes
+    promotion/automated/needs-reply/fyi + deadline phrases; cached per message id in `jarvis-mail.json`). AI only after a
+    spoken yes (`ai-consent` pending → `_turn['extra']` as untrusted data). Replies: visible unsent Mail draft; "send it"
+    re-reads recipient and text first. Delete → Trash after yes. WhatsApp: only the visible window via Atticus's
+    `window_text` (never its protected database, never opening chats), WhatsApp's own search, "type it in" never presses
+    Return. `jarvisBriefingEmail` (off by default). When personal() attaches AI data, the fast wrapper returns None so
+    Atticus's own "yes → Okay." instant reply can't swallow it.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -158,7 +165,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 9: Calendar intelligence, intelligent reminders and Things 3** (built 2026-11-30; not yet tested by Nishant;
   Calendars permission still needed). docs/jarvis-phase8-9.md lists test steps and unsupported features.
 - [x] **Phase 10: Advanced workspace modes and Apple Shortcuts** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase10.md.
-- [ ] Phase 11: WhatsApp and email intelligence.
+- [x] **Phase 11: WhatsApp and email intelligence** (built 2026-11-30; not yet tested by Nishant; Mail permission needed). docs/jarvis-phase11.md.
 - [ ] Phase 12: Intelligent file search, clipboard history and monitoring.
 - [ ] Phase 13: Future You integration.
 - [ ] Phase 14: Performance and reliability audit.
