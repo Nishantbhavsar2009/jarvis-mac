@@ -44,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>NSAppleEventsUsageDescription</key><string>Atticus controls apps like Finder, Chrome and Music when you ask it to.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Atticus reads your calendar, adds events you request, and asks before moving or deleting existing events. Calendar details are sent to your chosen AI model.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Atticus turns your words into text on this Mac.</string>
+<!-- JARVIS --><key>NSLocalNetworkUsageDescription</key><string>Jarvis talks to your Control4 controller on your home network to switch lights, fans, curtains and ACs.</string>
 </dict></plist>
 P
 mv "$STAGE/Atticus" "$APP/Contents/MacOS/Atticus"

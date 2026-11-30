@@ -108,7 +108,10 @@ def api(method, path, body=None):
         except urllib.error.HTTPError as e:
             if e.code == 401 and attempt == 0: continue
             raise HomeError(f'Your Control4 controller answered with error {e.code}.')
-        except (urllib.error.URLError, OSError, ValueError):
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if getattr(getattr(e, 'reason', e), 'errno', None) == 65:   # "no route to host": macOS Local Network permission is off
+                raise HomeError(f'macOS is blocking me from your home network. Turn on {_j().LISTED} in System Settings, '
+                                'Privacy & Security, Local Network.')
             raise HomeError(f'I can\'t reach your Control4 controller at {ip}. Is the Mac on your home Wi-Fi?')
 
 
