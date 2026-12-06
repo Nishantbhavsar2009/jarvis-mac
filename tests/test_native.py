@@ -140,22 +140,18 @@ class NativeTests(unittest.TestCase):
     def test_memory_receipts_fall_through_when_drawing_parser_rejects_them(self):
         source = (ROOT/'Atticus.swift').read_text()
         branch = source.split('                    if line.hasPrefix("✎ ") {', 1)[1].split('                    if line.hasPrefix("@ ")', 1)[0]
-        cue = next(l for l in source.splitlines() if l.startswith('struct SketchCue:'))
         out = run_swift(self, '''import Cocoa
 final class Prefs { static func bool(_ key: String) -> Bool { true } }
-struct DrawingRequest: Decodable { let steps: [String]; var guide: String?; var sketch: [Double]? }
-''' + cue + '''
+struct DrawingRequest: Decodable { let steps: [String]; var guide: String? }
 final class Drawing {
-    var focus: CGRect?, driven = false, request: DrawingRequest?
+    var focus: CGRect?, driven = false
     func receive(_ data: Data) -> Bool { String(decoding: data, as: UTF8.self).contains("steps") }
-    func update(_ data: Data) -> Bool { print("sketch"); return true }
 }
 final class Harness {
     let drawing = Drawing(), panel = NSPanel()
     var pendingDrawings: [String:Data] = [:]
     func drawAlong(_ data: Data, guide: String, steps: Int) { print("along") }
     func leadToDrawing() {}
-    func cueSketch(_ guide: String, step: Int) { print("cue \\(guide) \\(step)") }
     func shush() { print("guide") }
     func js(_ call: String, _ value: String) { print(value) }
     func feed(_ lines: [String]) {
@@ -167,9 +163,9 @@ final class Harness {
         print(guided)
     }
 }
-Harness().feed(["✎ {\\"remembered\\":[\\"Use concise answers\\"]}", "✎ {\\"steps\\":[],\\"guide\\":\\"g\\"}", "✎ {\\"steps\\":[],\\"guide\\":\\"s\\",\\"sketch\\":[0,0,9,9]}", "✎ {\\"guide\\":\\"s\\",\\"cue\\":1}", "✎ {\\"steps\\":[]}"])
+Harness().feed(["✎ {\\"remembered\\":[\\"Use concise answers\\"]}", "✎ {\\"steps\\":[],\\"guide\\":\\"g\\"}", "✎ {\\"steps\\":[]}"])
 ''')
-        self.assertEqual(out.splitlines(), ['✎ {"remembered":["Use concise answers"]}', 'along', 'sketch', 'cue s 1', 'guide', 'true'])   # a streamed guide never mutes the answer
+        self.assertEqual(out.splitlines(), ['✎ {"remembered":["Use concise answers"]}', 'along', 'guide', 'true'])   # a streamed guide never mutes the answer
 
     def test_page_calls_skip_values_json_cannot_hold(self):
         source = (ROOT / 'Atticus.swift').read_text()
@@ -655,7 +651,7 @@ print("drawing reply input modes ok")
         self.assertLess(stop.index('busy = true'), stop.index('releaseKeys()'))
         self.assertLess(stop.index('releaseKeys()'), stop.index('if dictating { cue("soundRelease")'))
         hush = source[source.index('    func hush(keepReply: Bool'):source.index('    func stopOfferInput()')]
-        self.assertIn('busy = false   // an early start dropped above never reports back (its exit handler sees proc changed)\n        releaseKeys()\n    }', hush)
+        self.assertIn('busy = false   // an early start dropped above never reports back (its exit handler sees proc changed)\n        releaseKeys()\n        keepReady()\n    }', hush)
         release = source[source.index('    func releaseKeys()'):source.index('    func stopOfferInput()')]
         self.assertIn('guard keysHeld else { return }', release)
         self.assertNotIn('orderOut', release)   # ordering the box out and back blinked it on every spoken release
