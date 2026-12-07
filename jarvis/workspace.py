@@ -5,6 +5,7 @@ A mode is a list of spoken steps, the same words you'd say yourself. Old entries
   open X · close X (chat and mail apps are hidden instead, so drafts survive) · quit X (graceful, after the unsaved check)
   hide X · play X / pause music (Spotify through Atticus) · volume N · dark mode on/off · layout NAME (a saved window layout)
   url ADDRESS · doc PATH · shortcut NAME (only approved, never risky ones) · review tomorrow (calendar + tasks)
+  home WORDS (Control4: "home dim the home theater lights to 20", "home close the theater curtains", "home set the AC to 24")
 Entering a mode remembers what it changed (`jarvis-active-mode.json`) so "exit <mode>" can put it back where feasible:
 hidden apps return, closed apps reopen, music it started pauses, volume and dark mode go back, and the windows go back
 to where they were before its layout.
@@ -26,7 +27,7 @@ TEMPLATES = {   # built-in modes that need your choices first: what to ask, in p
 GOODNIGHT = ['review tomorrow', 'pause music']
 
 CREATE = re.compile(r"(?:create|make|add|set up|new)(?: me)? (?:a |an )?(?:new )?mode (?:called|named) (.+?)(?: mode)?|(?:create|make|set up) (?:a |an |my )?(?:new )?(.+?) mode", re.I)
-ADD = re.compile(r"(?:add|put|include) (.+?) (?:to|in|into) (?:my |the )?(.+? mode)", re.I)
+ADD = re.compile(r"(?:add|put|include) (.+?) (?:to|in|into) (?:my |the )?((?:(?! to | into | in ).)+? mode)", re.I)
 REMOVE = re.compile(r"(?:remove|take|drop) (.+?) (?:from|out of) (?:my |the )?(.+? mode)", re.I)
 WHENEVER = re.compile(r"(?:whenever|when|every time) i say (.+? mode),? (?:open|launch|start) (.+)", re.I)
 SAVE_SETUP = re.compile(r"save (?:my |this |the )?(?:current )?(?:setup|workspace|windows|apps)(?: and tabs)? as (?:my |the )?(.+?)(?: mode)?", re.I)
@@ -72,7 +73,7 @@ def set_mode(name, steps, what):
 # --- running ----------------------------------------------------------------------------------------------
 def step_kind(step):
     s = step.strip()
-    for kind, pattern in (('url', r"url (.+)"), ('doc', r"doc (.+)"), ('layout', r"layout (.+)"), ('shortcut', r"shortcut (.+)"),
+    for kind, pattern in (('home', r"home (.+)"), ('url', r"url (.+)"), ('doc', r"doc (.+)"), ('layout', r"layout (.+)"), ('shortcut', r"shortcut (.+)"),
                           ('volume', r"volume (\d{1,3})"), ('dark', r"dark mode (on|off)"), ('review', r"review tomorrow"),
                           ('pause', r"(?:pause|stop) (?:the )?music"), ('hide', r"hide (.+)"), ('quit', r"quit (.+)"), ('close', r"close (.+)")):
         m = re.fullmatch(pattern, s, re.I)
@@ -96,7 +97,15 @@ def run_steps(name, steps, state=None):
         if not str(step).strip(): continue
         if safety.stopped_since(started): said.append('Stopped before the rest'); break
         kind, arg = step_kind(str(step))
-        if kind == 'pause':
+        if kind == 'home':
+            from . import home
+            since = time.time()
+            reply = home.handle(arg, False, scene=True)
+            for row in j._load('jarvis-history.json', []):
+                if row.get('t', 0) < since: continue   # what the lights/fans were, so exiting puts them back
+                if row.get('kind') == 'home': state.setdefault('home', []).extend(row.get('data', {}).get('items', []))
+            said.append((reply or f"Couldn't {arg}").rstrip('.'))
+        elif kind == 'pause':
             said.append(j.pause_music())
         elif kind in ('close', 'hide') and (kind == 'hide' or arg.lower() in CHAT):
             if hide(arg): state['hidden'].append(arg); said.append(f'Hid {arg}' + (' (drafts are safe)' if arg.lower() in CHAT else ''))
@@ -161,7 +170,7 @@ def enter(name, scheduled=False):
     said, state = run_steps(name, found[name])
     j._save(ACTIVE, {'name': name, 'started': time.time(), **state})
     undo.record(f'entered {name}', 'mode_exit', {'name': name})
-    tail = ' Say “I\'m leaving” to lock up for the night.' if name == 'goodnight mode' else f' Say “exit {name}” to undo it.' if any(state.get(k) for k in ('hidden', 'closed', 'music', 'windows')) or state.get('volume') or state.get('dark') is not None else ''
+    tail = ' Say “I\'m leaving” to lock up for the night.' if name == 'goodnight mode' else f' Say “exit {name}” to undo it.' if any(state.get(k) for k in ('hidden', 'closed', 'music', 'windows', 'home')) or state.get('volume') or state.get('dark') is not None else ''
     return f'{name[0].upper() + name[1:]} on. ' + sentence(said) + tail
 
 
@@ -180,6 +189,10 @@ def exit_mode(name=None):
     if state.get('music'): said.append(j.pause_music())
     if state.get('volume'): safety.set_volume(*state['volume']); said.append(f"Volume back to {state['volume'][0]}%")
     if state.get('dark') is not None: safety.set_dark(state['dark']); said.append(f"{'Dark' if state['dark'] else 'Light'} mode back")
+    if state.get('home'):
+        from . import home
+        try: said.append(home.restore({'items': list({r['id']: r for r in reversed(state['home'])}.values())}).rstrip('.'))   # the earliest state of each
+        except home.HomeError as e: said.append(str(e).rstrip('.'))
     if state.get('windows'):
         placed, _ = j.apply_layout(state['windows'], reopen=False); said.append(f'Put {placed} windows back')
     j._save(ACTIVE, {})
@@ -209,7 +222,11 @@ def step_for(words):
         name = shortcuts.store().get('last') if not (m[1] or m[2]) else shortcuts.find(m[1] or m[2])
         return f'shortcut {name}' if name else None
     if re.fullmatch(r"(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:/\S*)?", w): return f'url {w}'
-    if re.match(r"(?:play|pause|volume|dark mode|open|close|quit|hide|url|doc|layout|shortcut|review) ", w + ' ', re.I): return w
+    try:
+        from . import home
+        if home.handle(w, False, dry=True): return f'home {w}'   # "dim the theater lights to 20": a Control4 step
+    except Exception: pass
+    if re.match(r"(?:play|pause|volume|dark mode|open|close|quit|hide|url|doc|layout|shortcut|review|home) ", w + ' ', re.I): return w
     if w.startswith(('~', '/')): return f'doc {w}'
     if re.search(r"\bplaylist\b|\bmusic\b", w, re.I): return 'play ' + re.sub(r"\s*playlist$", '', w, flags=re.I)
     return f'open {j.A["app_named"](w) or w}' if 'app_named' in j.A else f'open {w}'

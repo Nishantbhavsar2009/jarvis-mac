@@ -1588,6 +1588,33 @@ class JarvisTests(unittest.TestCase):
             self.assertEqual([s[3] for s in sent if s[1].endswith('/items')][0], 'stale')
             self.assertNotEqual(keychain.get('token', home.SERVICE), 'stale')                  # renewed from the stored login
 
+    def test_modes_can_switch_home_devices_and_put_them_back(self):
+        from jarvis import home, workspace
+        L = lambda i, n, r, **k: {'id': i, 'name': n, 'room': r, 'kind': 'light', 'proxy': 'light_v2', **k}
+        items = [L(1, 'Cove', 'Home Theater', dim=True), L(2, 'Downlight', 'Home Theater', dim=True), L(5, 'Downlight', 'Kitchen'),
+                 {'id': 8, 'name': 'Theater Curtain', 'room': 'Home Theater', 'kind': 'shade', 'proxy': 'blind'},
+                 {'id': 9, 'name': 'Home Theater AC', 'room': 'Home Theater', 'kind': 'ac', 'proxy': 'thermostatV2'}]
+        jarvis._save(home.MAP, {'ip': '10.0.0.11', 'rooms': ['Home Theater', 'Kitchen'], 'items': items, 'nick': {}, 'default_room': 'Home Theater'})
+        sent, state = [], {1: {'LIGHT_STATE': 1, 'LIGHT_LEVEL': 100}, 2: {'LIGHT_STATE': 1, 'LIGHT_LEVEL': 80}}
+        f = self.a.fast
+        with patch.object(home, '_send', lambda i, c, p=None: sent.append((i['id'], c, p or {}))), \
+             patch.object(home, 'states', lambda its: {i['id']: state.get(i['id'], {}) for i in its}):
+            self.assertIn('Created movie mode', f('create a movie mode'))
+            self.assertEqual(f('add dim the home theater lights to 20 to movie mode'), 'Added home dim the home theater lights to 20 to movie mode.')
+            self.assertEqual(f('add close the theater curtain to movie mode'), 'Added home close the theater curtain to movie mode.')
+            self.assertEqual(f('add set the home theater ac to 24 to movie mode'), 'Added home set the home theater ac to 24 to movie mode.')
+            self.assertEqual(workspace.step_for('Notion'), 'open Notion')                                 # apps stay apps
+            self.assertEqual(sent, [])                                                                  # adding changes nothing
+            reply = f('movie mode')
+            self.assertIn('2 lights in Home Theater are set to 20%', reply); self.assertIn('Closing the Theater Curtain', reply)
+            self.assertIn('cooling to 24°', reply); self.assertIn('exit movie mode', reply)
+            self.assertIn((1, 'SET_LEVEL', {'LEVEL': 20}), sent); self.assertIn((8, 'SET_LEVEL_TARGET:LEVEL_TARGET_CLOSED', {}), sent)
+            self.assertIn((9, 'SET_SETPOINT_COOL', {'CELSIUS': 24}), sent)
+            sent.clear()
+            self.assertIn('Put the lights back', f('exit movie mode'))
+            self.assertEqual(sorted(sent), [(1, 'SET_LEVEL', {'LEVEL': 100}), (2, 'SET_LEVEL', {'LEVEL': 80})])
+        self.assertEqual(self.calls, [])
+
     def test_home_voice_commands(self):
         from jarvis import home
         L = lambda i, n, r, **k: {'id': i, 'name': n, 'room': r, 'kind': 'light', 'proxy': 'light_v2', **k}

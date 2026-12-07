@@ -29,3 +29,9 @@ Listing shortcuts (0.66 s), listing/inspecting modes, and a full create → add 
 2. "Save my current setup as coding mode", close a few windows, "coding mode".
 3. "What shortcuts do I have?", "run my battery level shortcut" → "yes".
 4. "Goodnight mode".
+
+## Home + Mac scenes (added 2026-12-07)
+Modes can include Control4 steps: "create a movie mode", "add dim the home theater lights to 20 to movie mode",
+"add close the theater curtain to movie mode", "add set the home theater AC to 24 to movie mode", "add pause music to movie mode".
+Saying "movie mode" runs them all (several rooms are fine: you built the mode). "Exit movie mode" puts the lights and fans
+back how they were; curtains and ACs are not reversed (say "open the theater curtain" yourself).

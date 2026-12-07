@@ -95,7 +95,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     "close" hides chat/mail apps (drafts survive); quit is graceful after the unsaved check. Entering records what changed
     (`jarvis-active-mode.json`); "exit X mode" restores hidden/closed apps, music, volume, dark mode, windows. Voice: create, add
     (app, this website/document, these tabs, a layout, a shortcut, a URL), remove, whenever-I-say, save current setup as X mode,
-    list, inspect, delete (spoken yes), undo. Templates (admissions/business/coding/gaming) ask for the user's choices on first
+    list, inspect, delete (spoken yes), undo. Step `home WORDS` runs a Control4 command (`home.handle(scene=True)`: no questions, multi-room allowed
+    because the user built the mode); `step_for` turns spoken home words into it (`dry=True`); exit restores lights/fans. Templates (admissions/business/coding/gaming) ask for the user's choices on first
     use; goodnight mode works out of the box (tomorrow's schedule + tasks, pause music). Scheduling reuses the Jarvis scheduler.
   - `jarvis/shortcuts.py` (Phase 10): `shortcuts list/run`. One-time spoken approval per shortcut (`jarvis-shortcuts.json`);
     names suggesting send/buy/delete ask every time and never run inside modes; blocked in privacy/local-only mode.

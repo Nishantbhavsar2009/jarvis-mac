@@ -390,9 +390,12 @@ def words():
     return list(h.get('rooms', [])) + sorted({i['name'] for i in h.get('items', []) if not re.match(r'(?:fan|spare|.*\(centralized\))', i['name'], re.I)})
 
 
-def handle(t, live):
+def handle(t, live, scene=False, dry=False):
+    """scene: a step of the user's own mode (no "which room?"/"yes" questions; nothing read aloud). dry: only say whether
+    these words are a home command ('ok' or None), changing nothing."""
     j = _j()
-    pending = j._load(j.PENDING, {})
+    if scene or dry: live = False
+    pending = {} if scene or dry else j._load(j.PENDING, {})
     if pending.get('kind') == 'home' and time.time() - pending.get('t', 0) < 120 and YES.fullmatch(t.strip(' .!')):
         if live: return None
         j._save(j.PENDING, {}); j.A['fast'].cmds = []
@@ -401,7 +404,7 @@ def handle(t, live):
         return _run(pending['op'], items, pending.get('arg'))
     s = t.strip().rstrip('.!?')
     if REFRESH.fullmatch(s):
-        if live: return None
+        if live or scene or dry: return None
         j.A['fast'].cmds = []
         try: return 'Done. ' + summary(discover())
         except HomeError as e: return str(e)
@@ -417,6 +420,7 @@ def handle(t, live):
         target, arg = m[1], int(m[2])
         op, kinds = ('ac', ('ac',)) if re.search(rf"\b(?:{CATEGORY['ac']})\b", _norm(target)) else ('level', ('light', 'fan'))
     if not op and (m := STATUS.fullmatch(s)):
+        if scene or dry: return None
         if m[3] is not None or (m[0].lower().startswith(('what', 'which')) and not m[4]):
             if live: return None
             room = None
@@ -438,14 +442,15 @@ def handle(t, live):
         op, arg, kinds = ('ac_power', on, ('ac',)) if is_ac else ('power', on, ('light', 'fan'))
     if not op: return None
     items, question = resolve(target, h, kinds)
+    if dry: return 'ok' if items else None
     if not items:
-        if question is None: return None
+        if question is None or scene: return None
         if live: return None
         j.A['fast'].cmds = []; return question
     if live: return None
     j.A['fast'].cmds = []
     rooms = {i['room'] for i in items}
-    if op != 'status' and len(rooms) > 1:   # more than one room: other people's rooms too, so ask first
+    if op != 'status' and len(rooms) > 1 and not scene:   # more than one room: other people's rooms too, so ask first
         others = sorted(r for r in rooms if r != h.get('default_room'))
         j._save(j.PENDING, {'kind': 'home', 'op': op, 'arg': arg, 'ids': [i['id'] for i in items], 't': time.time()})
         return (f"That's {_label(items)}, including {', '.join(others[:4])}{'…' if len(others) > 4 else ''}, where other people may be. "
