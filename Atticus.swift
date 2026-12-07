@@ -10849,7 +10849,7 @@ let agentsUI = AgentPanels()
 let routineWake = RoutineWake()
 let onboarding = Onboarding()
 if !UserDefaults.standard.bool(forKey: "onboarded") || UserDefaults.standard.string(forKey: "setupPage") != nil { DispatchQueue.main.async { onboarding.open() } }
-else { Onboarding.plan { c in if c["ok"] as? Bool != true { onboarding.open(automatic: true) } } }   // set up once, but Claude signed out since
+else { JarvisSafety.startupCheck() }   // JARVIS: set up once, but signed out since; retries first (a check right after login can fail)
 // An idea only while the user is at the Mac and nothing else wants them: no call, sharing, full-screen app, setup, or Atticus in use.
 let launched = Date()
 func checkIdea() {
@@ -10996,6 +10996,18 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     static let privacyPrefs: [String: Any] = ["wakeWord": false, "meeting": false, "meetingNudge": false, "meetingDetect": false]   // what privacy switches off
     static var savedPath: String { (Prefs.path as NSString).deletingLastPathComponent + "/jarvis-privacy-saved.json" }
     weak var inner: (NSObject & NSMenuDelegate)?
+
+    // Right after a restart or relaunch, the sign-in check can fail before macOS is ready (Keychain, network):
+    // try again after 5, 15 and 40 s, and open setup only if it still fails.
+    static func startupCheck(_ attempt: Int = 0) {
+        Onboarding.plan { c in
+            guard c["ok"] as? Bool != true else { return }
+            NSLog("Jarvis: startup sign-in check failed (try %d): %@", attempt + 1, c["text"] as? String ?? "")
+            let waits: [Double] = [5, 15, 40]
+            if attempt < waits.count { DispatchQueue.main.asyncAfter(deadline: .now() + waits[attempt]) { startupCheck(attempt + 1) } }
+            else if onboarding.win == nil { onboarding.open(automatic: true) }
+        }
+    }
 
     static func stopEverything(keepCurrent: Bool) {
         if !keepCurrent && (app.busy || app.engine.isRunning) { app.cancel() }   // the current ask too, unless it is the one saying "stop"

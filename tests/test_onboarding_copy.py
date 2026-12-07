@@ -242,7 +242,8 @@ for (const [label, keys] of Object.entries(want)) if (JSON.stringify(capsOf(labe
         self.assertIn('if line == "! setup" { onboarding.open(automatic: true); continue }', swift)
         self.assertIn('case "setup": onboarding.open()', swift)   # explicit setup stays available after dismissal
         self.assertIn('if !UserDefaults.standard.bool(forKey: "onboarded") || UserDefaults.standard.string(forKey: "setupPage") != nil { DispatchQueue.main.async { onboarding.open() } }', swift)
-        self.assertIn('else { Onboarding.plan { c in if c["ok"] as? Bool != true { onboarding.open(automatic: true) } } }', swift)
+        self.assertIn('else { JarvisSafety.startupCheck() }', swift)   # JARVIS: retries the sign-in check before opening setup
+        self.assertIn('else if onboarding.win == nil { onboarding.open(automatic: true) }', swift.split('static func startupCheck', 1)[1])   # JARVIS
         self.assertIn('UserDefaults.standard.string(forKey: "setupPage") ?? (automatic ? "ai" : nil)', swift.split('    func open(automatic: Bool = false) {', 1)[1].split('loadPage(v', 1)[0])   # the page he was on, else a sign-in problem opens at the AI step
 
     @unittest.skipUnless(shutil.which('node'), 'node runs the start page choice')
