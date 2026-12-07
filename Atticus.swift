@@ -923,7 +923,7 @@ final class SpokenSentence: NSObject, AVAudioPlayerDelegate {
     }
     func play(started: @escaping () -> Void, finished: @escaping () -> Void) {
         self.started = started; self.finished = finished
-        JarvisBargeIn.speaking(arguments.last ?? "")   // JARVIS: listen for "Jarvis" or "stop" while it talks
+        NotificationCenter.default.post(name: .init("jarvis.speaking"), object: arguments.last ?? "")   // JARVIS: JarvisBargeIn listens for "Jarvis"/"stop" while it talks
         if made != nil { begin() }
     }
     func terminate() {
@@ -11166,6 +11166,7 @@ final class JarvisBargeIn {
     static var id = 0, began = Date.distantPast, watch: Timer?, quietSince: Date?
     // The Jarvis key while it talks: the press already stopped the voice; stop an answer still coming and listen, in one press.
     static func observe() {
+        NotificationCenter.default.addObserver(forName: .init("jarvis.speaking"), object: nil, queue: nil) { n in speaking(n.object as? String ?? "") }
         NotificationCenter.default.addObserver(forName: .init("jarvis.keyInterrupt"), object: nil, queue: nil) { _ in
             guard !meeting.running, !Prefs.bool("paused"), !app.engine.isRunning else { return }
             end(); app.hush(keepReply: false, keepWarm: true); app.speechMuted = false; app.start()

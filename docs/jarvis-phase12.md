@@ -37,3 +37,14 @@ Not run for real: clipboard collection (it's your choice to turn it on) and real
 1. "Show me recently downloaded files", then "show 1 in Finder".
 2. "Turn on clipboard history", copy a link, "what did I copy?", "copy item 1 back".
 3. Start a large download, "tell me when this download finishes".
+
+## Open files and folders by name (added 2026-12-07)
+- "open my resume", "open the Jarvis folder", "open my physics notes", "open the biomolecules pdf", "open my downloads folder",
+  "open the last pdf I downloaded", "… in Preview" / "with Pages" (only an installed app; otherwise it's part of the name).
+- Spotlight name search (`kMDItemDisplayName`, every word), skipping node_modules/.git/build/venv etc. Ranking: people's
+  documents before code files, not buried more than 4 folders deep, exact name, fewer folders deep, then most recently used.
+- One clear winner opens at once; otherwise a numbered list. "open 2" opens it **and remembers** the words →
+  `jarvis-files-names.json`, so the same words open that file straight away next time.
+- Left to Atticus: app names, websites, settings, modes, Control4 rooms/devices, email/messages/music. A name without
+  "my/the" and without a file word ("open Safari") is never searched.
+- Measured on this Mac: 0.18-0.45 s, no AI.

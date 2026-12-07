@@ -38,6 +38,14 @@ FIND = re.compile(r"(?:find|where(?:'s| is)|show me|look for|get|open)(?: me)? (
 RECENT_DL = re.compile(r"(?:show|list|what are)(?: me)? (?:my )?(?:recent(?:ly)?|latest|newest) downloads?(?:ed files)?|what did i (?:just )?download(?: recently)?|recently downloaded files", re.I)
 CONTAINING = re.compile(r"find (?:the |a |any )?(?:document|file|note|pdf)s? (?:containing|that (?:says|contains|mentions)|with|mentioning)(?: the (?:phrase|words?|text))? [\"“]?(.+?)[\"”]?\??", re.I)
 PROJECT = re.compile(r"find (?:all )?(?:the )?(?:documents|files) (?:related to|about|for) (this project|.+)", re.I)
+OPEN_NAME = re.compile(r"(?:open|pull up|bring up|show me)(?: up)? (my |the |that |our )?(.+?)(?: (?:in|with|using) ([\w .'-]+?))?\??", re.I)
+FOLDERS = {'downloads': 'Downloads', 'documents': 'Documents', 'desktop': 'Desktop', 'pictures': 'Pictures', 'photos folder': 'Pictures',
+           'movies': 'Movies', 'music folder': 'Music', 'home': '', 'home folder': '', 'applications': 'Applications', 'projects': 'Projects'}
+NAMES = 'jarvis-files-names.json'      # the user's own words → the file they picked ("resume" → ~/Documents/CV 2026.pdf)
+PICKING = 'jarvis-files-picking.json'  # the words behind the last numbered list, so "open 2" also teaches them
+FILE_WORDS = re.compile(r"\b(?:file|folder|document|doc|docs|notes|pdf|essay|resume|cv|spreadsheet|presentation|slides|deck|photo|picture|screenshot|project)s?\b", re.I)
+NOT_FILES = re.compile(r"\b(?:mode|app|website|site|tab|tabs|window|settings|preferences|url|link|light|lights|lamp|fan|fans|ac|curtains?|blinds?|blackout|shades?|"
+                       r"email|emails|mail|inbox|messages?|whatsapp|calendar|reminders|music|spotify|youtube|google|browser|chat|clipboard|scratchpad)\b", re.I)
 OPEN_N = re.compile(r"(open|reveal|show) (?:file |number |result )?(\d+)(?: in finder)?", re.I)
 
 
@@ -132,6 +140,90 @@ def recent_downloads(limit=8):
     return [e.path for e in sorted(entries, key=added, reverse=True)[:limit]]
 
 
+def apps():
+    """Installed app names, lower case → real name (a few ms: three folder listings)."""
+    found = {}
+    for folder in ('/Applications', '/System/Applications', '/System/Applications/Utilities', os.path.join(_j().A['HOME'], 'Applications')):
+        try: found.update({n[:-4].lower(): n[:-4] for n in os.listdir(folder) if n.endswith('.app')})
+        except OSError: pass
+    return found
+
+
+def _clean(words):
+    w = re.sub(r"\b(?:file|folder|document|doc|pdf)s?\b|[\"“”?.!]", ' ', words, flags=re.I)
+    return ' '.join(w.split()).lower()
+
+
+def _open(path, app=None):
+    subprocess.run(['/usr/bin/open'] + (['-a', app] if app else []) + [path], capture_output=True, timeout=10)
+
+
+CODE_EXT = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.swift', '.json', '.map', '.d', '.css', '.scss', '.html', '.go', '.rs', '.java',
+            '.kt', '.c', '.h', '.cpp', '.rb', '.php', '.sh', '.lock', '.yml', '.yaml', '.toml', '.xml', '.plist', '.pyc'}
+NOISE = re.compile(r"/(?:node_modules|\.git|\.venv|venv|site-packages|__pycache__|build|dist|DerivedData|\.next|Pods|vendor)(?:/|$)")
+
+
+def _rank(p, words):
+    """Exact name first; people's documents before code; shallow before deep; then most recently used."""
+    stem, ext = os.path.splitext(os.path.basename(p))
+    try: used = os.stat(p).st_atime
+    except OSError: used = 0
+    depth = p.replace(_j().A['HOME'], '', 1).count('/')
+    return (ext.lower() in CODE_EXT, depth > 4, stem.lower() != words, depth, -used)
+
+
+def by_name(words, folder=False):
+    """Files and folders whose name holds every spoken word, best first (see _rank)."""
+    terms = [w.replace('"', '') for w in re.findall(r"[\w'-]+", words) if len(w) > 1]
+    if not terms: return []
+    q = ' && '.join(f'kMDItemDisplayName == "*{w}*"cd' for w in terms) + (' && kMDItemContentType == "public.folder"' if folder else '')
+    paths = [p for p in mdfind(q, limit=80) if not NOISE.search(p)]
+    return sorted(paths, key=lambda p: _rank(p, words))[:6]
+
+
+def best(hits, words):
+    """The one clear winner, or None: a single hit, or a top hit that beats the next on kind (not code, not buried deep),
+    on an exact name, or on an exact name fewer folders deep."""
+    if len(hits) == 1: return hits[0]
+    a, b = _rank(hits[0], words), _rank(hits[1], words)
+    if a[:3] < b[:3] or (not a[2] and a[:4] < b[:4]): return hits[0]
+    return None
+
+
+def open_by_name(t, live):
+    """"open my resume", "open the Jarvis folder", "open my physics notes in Pages". None when it isn't a file ask."""
+    m = OPEN_NAME.fullmatch(t)
+    if not m or re.match(r"(?:file |number |result )?\d+\b", m[2], re.I): return None
+    j = _j(); said = m[2].strip(); app_words = (m[3] or '').strip()
+    known = apps(); app = None
+    if app_words:
+        app = known.get(app_words.lower()) or known.get(re.sub(r"^the ", '', app_words.lower()))
+        if not app: said, app_words = f'{said} in {app_words}', ''   # "open the notes in biology": part of the name
+    words = _clean(said)
+    if not words or words in known or NOT_FILES.search(words) or re.search(r"\w\.(?:com|org|net|io|in|ai|dev|edu)\b|://", said): return None
+    names = j._load(NAMES, {})
+    wanted_folder = bool(re.search(r"\bfolder\b", said, re.I))
+    path = names.get(words) if isinstance(names.get(words), str) and os.path.exists(names.get(words)) else None
+    if path is None and words in FOLDERS and (wanted_folder or m[1]): path = os.path.join(j.A['HOME'], FOLDERS[words]).rstrip('/')
+    if path is None:
+        if not (m[1] or FILE_WORDS.search(said)): return None   # "open Safari"-like asks stay with Atticus
+        try:
+            from . import home
+            if words in {w.lower() for w in home.words()}: return None   # a Control4 room or device name
+        except Exception: pass
+        hits = by_name(words, wanted_folder)
+        if not hits and re.search(r"\bnotes?\b", words): hits = by_name(re.sub(r"\s*\bnotes?\b\s*", ' ', words).strip(), wanted_folder)   # "my physics notes"
+        if not hits: return f"I couldn't find a file or folder called “{words}”." if FILE_WORDS.search(said) else None
+        path = best(hits, words)
+        if path is None:
+            if live: return None
+            j._save(PICKING, {'words': words, 'paths': hits, 'app': app})
+            return describe(hits, '').replace('Say “open 1”', 'Which one? Say “open 1”') + ' I\'ll remember your pick.'
+    if live: return None
+    _open(path, app)
+    return f"Opening {os.path.basename(path) or path}" + (f" in {app}" if app else '') + '.'
+
+
 def handle(t, live):
     j = _j()
     m = OPEN_N.fullmatch(t)
@@ -141,6 +233,11 @@ def handle(t, live):
         if not 0 < n <= len(paths): return None
         if live: return None
         path = paths[n - 1]
+        picking = j._load(PICKING, {})
+        if m[1].lower() == 'open' and picking.get('paths') == paths and picking.get('words'):   # "open 2" after "open my resume": learn it
+            names = j._load(NAMES, {}); names[picking['words']] = path; j._save(NAMES, names); j._save(PICKING, {})
+            _open(path, picking.get('app'))
+            return f"Opening {os.path.basename(path)}. Next time “{picking['words']}” opens it straight away."
         subprocess.run(['/usr/bin/open'] + (['-R'] if m[1].lower() in ('reveal', 'show') else []) + [path], capture_output=True, timeout=10)
         return f"{'Showing' if m[1].lower() in ('reveal', 'show') else 'Opening'} {os.path.basename(path)}."
     if RECENT_DL.fullmatch(t):
@@ -161,6 +258,12 @@ def handle(t, live):
     m = FIND.fullmatch(t)
     if m and (m[3] or m[4] or m[5] or (m[2] or '').lower() not in ('file', 'files')):
         kind = m[2]
+        if t.lower().startswith('open') and m[1] and m[1].lower() not in ('last', 'latest', 'newest', 'recent') and not (m[3] or m[5]):
+            done = open_by_name(t, live)   # "open my resume pdf": a name, not a kind
+            if done is not None: return done
+        if t.lower().startswith('open') and (m[1] or '').lower() in ('last', 'latest', 'newest', 'recent'):
+            hits = search(m[1], kind, m[3], m[4], m[5])
+            if hits and not live: _open(hits[0]); return f"Opening {os.path.basename(hits[0])}."
         return describe(search(m[1], kind, m[3], m[4], m[5]), f"I couldn't find a {kind.lower()}" + (f" you {m[3].lower()}" if m[3] else '') +
                         (f" about {m[4]}" if m[4] else '') + (f" {m[5].lower()}" if m[5] else '') + '.')
-    return None
+    return open_by_name(t, live)

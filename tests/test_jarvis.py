@@ -1243,6 +1243,39 @@ class JarvisTests(unittest.TestCase):
         self.assertTrue(self.a.fast('show me recently downloaded files').startswith('1. syllabus.pdf in ~/Downloads'))
         self.assertEqual(self.calls, [])
 
+    def test_open_files_by_name_learns_picks_and_leaves_apps_alone(self):
+        home = self.home_env()
+        from jarvis import files
+        (home / 'Documents' / 'Resume').mkdir(parents=True, exist_ok=True)
+        cv = home / 'Downloads' / 'Nishant Resume.pdf'; cv.write_text('x')
+        old = home / 'Documents' / 'Old Resume.pdf'; old.write_text('x')
+        code = home / 'Projects' / 'site' / 'lib' / 'member' / 'resume.ts'; code.parent.mkdir(parents=True); code.write_text('x')
+        bio = home / 'Downloads' / 'Biology notes.pdf'; bio.write_text('x')
+        found = {'resume': [cv, old, code, home / 'Projects' / 'site' / 'node_modules' / 'resume.js'], 'biology': [bio]}
+        opened = []
+        def run(args, **kw):
+            if args[0] == '/usr/bin/open': opened.append(args[1:]); return unittest.mock.MagicMock(stdout='')
+            word = next((w for w in found if w in args[-1].lower()), None)
+            return unittest.mock.MagicMock(stdout='\n'.join(map(str, found.get(word, [cv] if 'com.adobe.pdf' in args[-1] else []))) + '\n')
+        with patch.object(files.subprocess, 'run', side_effect=run):
+            self.assertEqual(self.a.fast('open my biology notes'), 'Opening Biology notes.pdf.')            # one clear match opens
+            self.assertEqual(opened[-1], [str(bio)])
+            reply = self.a.fast('open my resume')                                                         # several: asks, code and node_modules last/out
+            self.assertTrue(reply.startswith('1. Nishant Resume.pdf') or reply.startswith('1. Old Resume.pdf'), reply)
+            self.assertNotIn('node_modules', reply); self.assertIn('remember your pick', reply)
+            first = files.by_name('resume')[0]
+            self.assertIn('Next time “resume” opens it straight away', self.a.fast('open 1'))
+            self.assertEqual(self.a.fast('open my resume in Preview' if 'preview' in files.apps() else 'open my resume'), f'Opening {os.path.basename(first)}' + (' in Preview.' if 'preview' in files.apps() else '.'))
+            self.assertEqual(self.a.fast('open my downloads folder'), 'Opening Downloads.')
+            self.assertEqual(opened[-1], [str(home / 'Downloads')])
+            self.assertEqual(self.a.fast('open the last pdf I downloaded')[:8], 'Opening ')
+            count = len(opened)
+            for words in ('open Safari', 'open youtube.com', 'open coding mode', 'open the master blackout', 'open my email'):
+                self.assertFalse((self.a.fast(words) or '').startswith('Opening '), words)
+            self.assertEqual(len(opened), count)                                                        # apps, sites, modes, curtains untouched
+            self.assertEqual(self.a.fast('open the physics file'), "I couldn't find a file or folder called “physics”.")
+        self.assertEqual(self.calls, [])
+
     def test_clipboard_keeps_text_skips_secrets_and_searches(self):
         self.home_env()
         from jarvis import clipboard
