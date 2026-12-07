@@ -138,6 +138,10 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     only, nicknames, `default_room`); `--jarvis-home-refresh` / "refresh my home devices". Voice: on/off, dim, fan speed,
     curtains, AC, "what's on in X", undo (kind `home`). More than one room → spoken yes. Room/device names go to the
     speech vocabulary. Hooked in `personal()` after agenda. docs/jarvis-control4.md.
+  - Daily (docs/jarvis-daily.md): `focus.py` (focus timer: hides chat apps or runs your "focus mode", once-job `do: focus-end`,
+    hidden from routines, logs minutes), `habits.py` (`jarvis-habits.json`; "log …", "I drank…", week/streak/undo kind `habit`),
+    `recap.py` (day recap from calendar/habits/captures/history/tasks; journal = knowledge kind `journal`; scheduler `do: recap`).
+    Hooked in `personal()` right after safety, skipped while a scratchpad is open.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -213,6 +217,7 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Phase 12: File search, clipboard history and monitoring** (built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase12.md.
 - [x] **Control4 smart home by voice** (built 2026-11-30; first voice test worked after Local Network permission). docs/jarvis-control4.md.
 - [x] **Interrupt Jarvis while it talks** (built 2026-11-30; tested by Nishant: works). docs/jarvis-interrupt.md.
+- [x] **Open files by name, home + Mac scenes, focus timer, habit log, day recap/journal** (built 2026-12-07 overnight; not yet tested by Nishant).
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
 - [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.

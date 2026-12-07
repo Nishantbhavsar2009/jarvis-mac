@@ -1243,6 +1243,75 @@ class JarvisTests(unittest.TestCase):
         self.assertTrue(self.a.fast('show me recently downloaded files').startswith('1. syllabus.pdf in ~/Downloads'))
         self.assertEqual(self.calls, [])
 
+    def test_focus_timer_hides_chat_apps_and_logs_minutes(self):
+        self.phase3_env()
+        from jarvis import focus, habits
+        shown, real = [], jarvis.A['osa']
+        def osa(script, *args, timeout=60):
+            if 'whose visible is true' in script: return 'Finder, Messages, WhatsApp, Code'
+            if 'set visible of process' in script: shown.append(script); return 'ok'
+            return real(script, *args, timeout=timeout)
+        with patch.dict(jarvis.A, {'osa': osa}):
+            reply = self.a.fast('focus for 45 minutes')
+            self.assertTrue(reply.startswith('Focusing for 45 minutes, until'), reply); self.assertIn('I hid Messages and WhatsApp', reply)
+            job = [r for r in jarvis.jobs() if r['do'] == 'focus-end']
+            self.assertEqual(len(job), 1); self.assertAlmostEqual(job[0]['at'], time.time() + 2700, delta=5)
+            self.assertNotIn('focus', self.a.fast('list my routines').lower())                       # not one of your routines
+            self.assertIn('already focusing', self.a.fast('start a 25 minute focus session'))
+            self.assertEqual(self.a.fast('how long is left'), '45 minutes left.')
+            state = jarvis._load(focus.STATE, {}); state['start'] -= 1800; jarvis._save(focus.STATE, state)
+            self.assertEqual(self.a.fast('stop focusing'), 'Stopped after 30 minutes of focus. Messages and WhatsApp are back.')
+            self.assertEqual([r for r in jarvis.jobs() if r['do'] == 'focus-end'], [])                   # its timer is gone
+            self.assertEqual(habits.totals(0), {('focus', 'minutes'): 30})
+            self.assertIn('25 minutes', self.a.fast('pomodoro'))
+            row = next(r for r in jarvis.jobs() if r['do'] == 'focus-end')
+            state = jarvis._load(focus.STATE, {}); state['start'] -= 1500; state['end'] -= 1500; jarvis._save(focus.STATE, state)
+            with patch.object(jarvis, 'deliver') as said:
+                jarvis.fire(row['id'], now=row['at'])
+            self.assertIn('Focus done: 25 minutes. Time for a short break.', said.call_args.args[1])
+            self.assertEqual(jarvis._load(focus.STATE, {}), {})
+        self.assertEqual(self.calls, [])
+
+    def test_habit_log_week_streak_and_undo(self):
+        self.phase3_env()
+        from jarvis import habits
+        f = self.a.fast
+        self.assertEqual(f('log a workout'), 'Logged a workout.')
+        self.assertEqual(f('I drank 2 glasses of water'), 'Logged 2 glasses of water.')
+        self.assertEqual(f('i had a glass of water'), "Logged 1 glass of water. That's 3 glasses of water today.")
+        self.assertEqual(f('log 30 minutes of reading'), 'Logged 30 minutes of reading.')
+        self.assertEqual(f('I meditated for 10 minutes'), 'Logged 10 minutes of meditation.')
+        self.assertEqual(f('I went for a run'), 'Logged a run.')
+        for words in ('log out', 'track my package', 'log in to github', 'record my screen'):
+            self.assertIsNone(habits.handle(words, False), words)                                 # not habits
+        self.assertEqual(f('how much water did I drink today'), 'Today: 3 glasses of water.')
+        yesterday = time.time() - 86400
+        rows = jarvis._load(habits.FILE, []) + [{'id': 'aaaaaaaaaaaa', 't': yesterday, 'habit': 'workout', 'n': 1, 'unit': 'times'},
+                                                {'id': 'bbbbbbbbbbbb', 't': yesterday - 86400, 'habit': 'workout', 'n': 1, 'unit': 'times'}]
+        jarvis._save(habits.FILE, rows)
+        self.assertEqual(f("what's my workout streak"), 'Your workout streak is 3 days.')
+        week = f('how was my week')
+        self.assertTrue(week.startswith('This week: 3 workouts on 3 of 7 days (3-day streak)'), week)
+        self.assertEqual(f('undo'), 'Removed that from your habit log.')                       # the last one: the run
+        self.assertNotIn(('run', 'times'), habits.totals(0))
+        self.assertEqual(self.calls, [])
+
+    def test_day_recap_journal_and_schedule(self):
+        self.phase3_env()
+        from jarvis import recap, habits
+        habits.add('workout'); habits.add('water', 4, 'glasses')
+        reply = self.a.fast('recap my day')
+        self.assertTrue(reply.startswith("Here's your day."), reply)
+        self.assertIn('You logged 4 glasses of water, a workout.', reply)
+        self.assertIn('Say “journal” and what happened.', reply)
+        self.assertEqual(self.a.fast('how was my day')[:16], "Here's your day.")
+        self.assertEqual(self.a.fast('journal: finished the focus timer and felt good'), 'Saved to your journal.')
+        self.assertIn('finished the focus timer and felt good', self.a.fast('read my journal'))
+        self.assertIn('finished the focus timer', self.a.fast('read my journal for today'))
+        self.assertEqual(self.a.fast('read my journal for yesterday'), 'No journal entries yesterday.')
+        self.assertEqual(jarvis.what_to_schedule('recap my day'), {'do': 'recap'})
+        self.assertEqual(self.calls, [])
+
     def test_open_files_by_name_learns_picks_and_leaves_apps_alone(self):
         home = self.home_env()
         from jarvis import files

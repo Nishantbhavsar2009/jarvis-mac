@@ -453,6 +453,11 @@ def personal(text):
     from . import safety, knowledge
     done = safety.handle(t, live)
     if done is not None: return done
+    if not knowledge.capturing():   # an open scratchpad owns everything said
+        from . import focus, habits, recap
+        for daily in (focus.handle, habits.handle, recap.handle):   # focus timer, habit log, day recap and journal
+            done = daily(t, live)
+            if done is not None: return done
     attached = _turn.get('extra')
     done = knowledge.handle(t, live)   # Phase 8: scratchpad (first: it owns everything said while open), capture, search
     if done is not None or knowledge.capturing() or _turn.get('extra') != attached: return done   # new data attached: an AI brain answers
@@ -564,7 +569,7 @@ import uuid
 JOBS = 'jarvis-jobs.json'
 ACTIVITY = 'jarvis-activity.json'
 PENDING = 'jarvis-pending.json'
-LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600, 'proactive-event': 300}   # how late a missed run (Mac asleep) may still happen
+LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600, 'proactive-event': 300, 'focus-end': 3600, 'recap': 3 * 3600}   # how late a missed run (Mac asleep) may still happen
 NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
        'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'fifty': 50, 'ninety': 90,
        'a couple of': 2, 'couple of': 2, 'a few': 3, 'few': 3}
@@ -643,7 +648,7 @@ def jobs():
 
 
 def job_label(row):
-    what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
+    what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'focus-end': 'end of your focus session', 'recap': 'day recap', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
             'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
     if row['kind'] == 'weekly':
         return f"Every {WEEKDAYS_FULL[row['wd']].capitalize()} at {fmt_clock(row['h'], row['m'])}: {what}"
@@ -747,6 +752,12 @@ def _fire(identifier, now=None):
         from . import proactive
         remove_job(identifier); proactive.event_due(row)
         return row['text']
+    elif row['do'] == 'focus-end':
+        from . import focus
+        title, text = 'Focus', focus.finish()
+    elif row['do'] == 'recap':
+        from . import recap
+        title, text = 'Day recap', recap.recap(now)
     elif row['do'] == 'remind':
         from . import reminders
         reminders.deliver('Reminder', row['text'][0].upper() + row['text'][1:] + '.')
@@ -897,6 +908,8 @@ def schedule_words(t):
 def what_to_schedule(words):
     w = re.sub(r"^(?:my|the|a)\s+", '', words.strip(), flags=re.I)
     if BRIEFING.fullmatch(w) or re.fullmatch(r"(?:set|schedule)?\s*(?:my |the )?(?:morning |daily )?briefing", w, re.I): return {'do': 'briefing'}
+    from . import recap
+    if recap.RECAP.fullmatch(w) or re.fullmatch(r"(?:day|daily|evening) recap", w, re.I): return {'do': 'recap'}
     name = _key(re.sub(r"^(?:start|turn on|enter|begin)\s+", '', w, flags=re.I))
     if name.endswith(' mode') and name in modes(): return {'do': 'mode', 'mode': name}
     return None
@@ -974,7 +987,7 @@ def phase3(t, live):
 
     if LIST_JOBS.fullmatch(t):
         A['fast'].cmds = []
-        rows = [r for r in jobs() if r['do'] != 'proactive-event']   # automatic heads-ups aren't your routines
+        rows = [r for r in jobs() if r['do'] not in ('proactive-event', 'focus-end')]   # automatic heads-ups aren't your routines
         others = len(A['routines']()) if callable(A.get('routines')) else 0
         tail = f" You also have {others} AI routine{'s' if others != 1 else ''} in Settings → General." if others else ''
         if not rows: return 'Nothing is scheduled.' + tail
@@ -982,7 +995,7 @@ def phase3(t, live):
 
     m = REMOVE_JOB.fullmatch(t)
     if m and jobs():
-        words = _key(m[1]); rows = [r for r in jobs() if r['do'] != 'proactive-event']
+        words = _key(m[1]); rows = [r for r in jobs() if r['do'] not in ('proactive-event', 'focus-end')]
         numbered = re.fullmatch(r"(?:number |routine )?(\d+)", words)
         hits = [rows[int(numbered[1]) - 1]] if numbered and 0 < int(numbered[1]) <= len(rows) else \
                [r for r in rows if set(words.split()) - {'my', 'the', 'routine'} <= set(_key(job_label(r)).split())]
