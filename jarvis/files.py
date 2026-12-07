@@ -186,6 +186,7 @@ def best(hits, words):
     on an exact name, or on an exact name fewer folders deep."""
     if len(hits) == 1: return hits[0]
     a, b = _rank(hits[0], words), _rank(hits[1], words)
+    if a[2] and any(not _rank(p, words)[2] for p in hits): return None   # something has exactly that name: don't guess past it
     if a[:3] < b[:3] or (not a[2] and a[:4] < b[:4]): return hits[0]
     return None
 
@@ -258,6 +259,7 @@ def handle(t, live):
     m = FIND.fullmatch(t)
     if m and (m[3] or m[4] or m[5] or (m[2] or '').lower() not in ('file', 'files')):
         kind = m[2]
+        if live and t.lower().startswith('open'): return None   # partial words must not replace the numbered list
         if t.lower().startswith('open') and m[1] and m[1].lower() not in ('last', 'latest', 'newest', 'recent') and not (m[3] or m[5]):
             done = open_by_name(t, live)   # "open my resume pdf": a name, not a kind
             if done is not None: return done

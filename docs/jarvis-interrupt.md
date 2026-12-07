@@ -13,7 +13,7 @@ Long answers are read aloud; Nishant wants to cut in, like talking to a person, 
 - **Voice:** while an answer is read aloud, `JarvisBargeIn` (Atticus.swift, Jarvis block) runs Apple's on-device
   recognizer. Saying the wake word ("Jarvis") or stop / wait / quiet / enough / shush / pause stops the voice and
   starts listening (same as the wake word). Hook: one line in `SpokenSentence.play` (upstream tests copy `speakNext()`, so it isn't hooked).
-- **Echo guard:** the mic also hears Jarvis's own voice, so a word that the current answer itself says never counts
+- **Echo guard:** the mic also hears Jarvis's own voice, so a word in the sentence being spoken (or the one before) never counts
   (an answer that says "wait" can only be stopped with "Jarvis" or another stop word). Only the last 3 heard words are checked.
 - **Cost:** listens only while speaking, stops 0.6 s after the voice ends; no AI, nothing leaves the Mac. The orange mic
   dot shows while Jarvis talks.

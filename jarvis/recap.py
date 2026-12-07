@@ -67,7 +67,7 @@ def recap(now=None):
 def save(text):
     from . import knowledge, undo
     row_id = knowledge.add_item('journal', text.strip())
-    undo.record(f'added a journal entry: {text[:40]}', 'knowledge_add', {'id': row_id})
+    undo.record('added a journal entry', 'knowledge_add', {'id': row_id})   # the entry itself stays out of the history
     return row_id
 
 
@@ -79,7 +79,7 @@ def read(word=None, now=None):
              'last week': today - dt.timedelta(days=today.weekday() + 7)}.get(w, today - dt.timedelta(days=30))
     end = {'yesterday': today, 'last week': today - dt.timedelta(days=today.weekday())}.get(w)
     since, until = time.mktime(start.timetuple()), time.mktime(end.timetuple()) if end else now + 1
-    got = [r for r in knowledge.recent('journal', since=since, limit=20) if r['created'] < until]
+    got = [r for r in knowledge.recent('journal', since=since, limit=500) if r['created'] < until]
     if not got: return f"No journal entries {w or 'in the last 30 days'}."
     return ' '.join(f"{time.strftime('%a %b %-d', time.localtime(r['created']))}: {r['text']}" for r in reversed(got[:7]))
 
@@ -93,6 +93,9 @@ def handle(t, live):
     m = JOURNAL.fullmatch(s)
     if m:
         if live: return None
+        from . import knowledge
+        if knowledge.SECRET.search(m[1]):
+            return 'That looks private, so I didn\'t put it in your journal. Say “remember my … is …” to keep it in your Keychain instead.'
         save(m[1]); _j().A['fast'].cmds = []
         return 'Saved to your journal.'
     m = READ.fullmatch(s.rstrip('.!?'))

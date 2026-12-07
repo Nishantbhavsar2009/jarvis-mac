@@ -11162,7 +11162,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
 // Jarvis's own voice reaches the mic too, so a word the answer itself says never counts. Runs only while speaking.
 final class JarvisBargeIn {
     static let stops: Set<String> = ["stop", "wait", "quiet", "enough", "shush", "pause"]
-    static var said = Set<String>(), mic = Mic(), task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?
+    static var said = Set<String>(), recent: [Set<String>] = [], mic = Mic(), task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?
     static var id = 0, began = Date.distantPast, watch: Timer?, quietSince: Date?
     // The Jarvis key while it talks: the press already stopped the voice; stop an answer still coming and listen, in one press.
     static func observe() {
@@ -11186,8 +11186,9 @@ final class JarvisBargeIn {
     }
     static func speaking(_ sentence: String) {
         guard allowed else { return }
-        if request == nil { said = []; listen() }
-        said.formUnion(words(sentence)); quietSince = nil
+        if request == nil { recent = []; listen() }
+        recent = Array((recent + [Set(words(sentence))]).suffix(2))   // only what may still be audible: this sentence and the one before
+        said = recent.reduce(into: Set<String>()) { $0.formUnion($1) }; quietSince = nil
     }
     static func listen() {
         guard let recognizer = SFSpeechRecognizer(locale: .init(identifier: "en-US")), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition,

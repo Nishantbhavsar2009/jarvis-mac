@@ -7,6 +7,7 @@ State: jarvis-focus.json {start, end, minutes, job, hidden, mode}.
 """
 import re
 import time
+import uuid
 
 STATE = 'jarvis-focus.json'
 NUMS = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'ten': 10, 'fifteen': 15, 'twenty': 20, 'thirty': 30,
@@ -41,16 +42,26 @@ def start(total):
     from . import workspace
     j = _j()
     if not 1 <= total <= 240: return 'I can run a focus session from 1 minute up to 4 hours.'
-    if j._load(STATE, {}).get('end', 0) > time.time(): return f"You're already focusing. {left()} Say “stop focusing” to end it."
+    old = j._load(STATE, {})
+    if old.get('end', 0) > time.time(): return f"You're already focusing. {left()} Say “stop focusing” to end it."
+    if old: finish(early=True)   # an ended session whose timer hasn't run yet (Mac asleep): put its apps back first
+    sid = uuid.uuid4().hex[:8]
     end = time.time() + total * 60
+    state = {'id': sid, 'start': time.time(), 'end': end, 'minutes': total, 'job': None, 'hidden': [], 'mode': False}
+    j._save(STATE, state)   # saved before anything changes, so "stop focusing" can always put it back
     if 'focus mode' in workspace.all_modes():   # your own focus mode (it can dim lights, play music, hide apps)
-        said, hidden, mode = (workspace.enter('focus mode') or '').replace('Focus mode on. ', ''), [], True
+        state['mode'] = True; j._save(STATE, state)
+        said = (workspace.enter('focus mode') or '').replace('Focus mode on. ', '')
         said = re.sub(r"\s*Say “exit focus mode” to undo it\.", '', said)
     else:
-        hidden = [a for a in visible_chat_apps() if workspace.hide(a)]
-        said, mode = (f"I hid {workspace.natural(hidden)} until then." if hidden else ''), False
-    row = j.add_job({'kind': 'once', 'at': end, 'do': 'focus-end'})
-    j._save(STATE, {'start': time.time(), 'end': end, 'minutes': total, 'job': row['id'], 'hidden': hidden, 'mode': mode})
+        for app in visible_chat_apps():
+            if workspace.hide(app): state['hidden'].append(app); j._save(STATE, state)
+        said = f"I hid {workspace.natural(state['hidden'])} until then." if state['hidden'] else ''
+    try: row = j.add_job({'kind': 'once', 'at': end, 'do': 'focus-end', 'session': sid})
+    except Exception:
+        finish(early=True)
+        return "I couldn't set the timer on this Mac, so I put everything back. Try again in a moment."
+    state['job'] = row['id']; j._save(STATE, state)
     j.A['fast'].cmds = []
     return (f"Focusing for {total} minutes, until {time.strftime('%-I:%M %p', time.localtime(end))}. " + said).strip()
 
@@ -61,13 +72,16 @@ def left():
     return f"{int(rest // 60)} minutes {int(rest % 60)} seconds left." if rest < 600 else f"{int(round(rest / 60))} minutes left."
 
 
-def finish(early=False):
-    """End the session: bring apps back, log the minutes. Returns what to say."""
+def finish(early=False, session=None):
+    """End the session: bring apps back, log the minutes. Returns what to say (None: a stale timer for an older session)."""
     from . import workspace, habits
     j = _j(); s = j._load(STATE, {})
+    if session and s.get('id') != session: return None
     if not s: return "You're not in a focus session."
     j._save(STATE, {})
-    if early and s.get('job'): j.remove_job(s['job'])
+    if early and s.get('job'):
+        try: j.remove_job(s['job'])
+        except Exception: pass
     done = max(1, int(round((min(time.time(), s['end']) - s['start']) / 60)))
     habits.add('focus', done, 'minutes')
     back = ''

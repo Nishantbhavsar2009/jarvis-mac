@@ -7,7 +7,6 @@ import time
 import uuid
 
 FILE = 'jarvis-habits.json'
-KEEP_DAYS = 400
 WORDS = {'one': 1, 'a': 1, 'an': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
          'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'sixty': 60, 'half an': .5, 'half a': .5}
 _N = r"(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty(?: five)?|sixty|half an?)"
@@ -68,8 +67,7 @@ def add(habit, n=1, unit=None, now=None):
     j = _j(); now = now or time.time()
     unit = unit or UNITS.get(habit, 'times')
     row = {'id': uuid.uuid4().hex[:12], 't': now, 'habit': habit, 'n': n, 'unit': unit}
-    keep = [r for r in rows() if r['t'] > now - KEEP_DAYS * 86400]
-    j._save(FILE, keep + [row])
+    j._save(FILE, rows() + [row])
     undo.record(f'logged {amount(habit, n, unit)}', 'habit', {'id': row['id']})
     return row
 

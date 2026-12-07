@@ -271,6 +271,9 @@ def install(g):
     if sys.argv[1:] == ['--jarvis-battery-event']:   # Atticus.app saw a macOS power-source change
         from . import system
         system.battery_event(); sys.exit(0)
+    if sys.argv[1:2] == ['--jarvis-coding-done'] and len(sys.argv) == 3:   # a coding agent's job finished
+        from . import coding
+        coding.finished(sys.argv[2]); sys.exit(0)
     if sys.argv[1:] in (['--jarvis-home-login'], ['--jarvis-home-refresh']):   # Control4: login in Terminal (password hidden) / re-read the home
         from . import home
         if sys.argv[1] == '--jarvis-home-login': sys.exit(home.login_cli())
@@ -468,6 +471,9 @@ def personal(text):
     for phase12 in (clipboard.handle, monitor.handle, files.handle):   # Phase 12: clipboard history, watches, file search
         done = phase12(t, live)
         if done is not None or _turn.get('extra') != attached: return done
+    from . import coding
+    done = coding.handle(t, live)   # coding agents on their own git branch ("ask Codex to … in the Jarvis project")
+    if done is not None: return done
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass
@@ -735,6 +741,12 @@ def _fire(identifier, now=None):
     if not row: return None
     now = _now() if now is None else now
     late = due_late(row, now)
+    if row['do'] == 'focus-end':   # always clean up (apps back), even late or paused; speak only when on time
+        from . import focus
+        remove_job(identifier)
+        text = focus.finish(session=row.get('session'))
+        if text and late is not None and late <= LATE['focus-end'] and not A['pref']('paused', False): deliver('Focus', text)
+        return text
     slot = time.strftime('%Y-%m-%d', time.localtime(now - (late or 0)))
     if late is None or late > LATE[row['do']] or row.get('last') == slot or A['pref']('paused', False):
         if row['kind'] == 'once' and late is not None: remove_job(identifier)
@@ -752,9 +764,6 @@ def _fire(identifier, now=None):
         from . import proactive
         remove_job(identifier); proactive.event_due(row)
         return row['text']
-    elif row['do'] == 'focus-end':
-        from . import focus
-        title, text = 'Focus', focus.finish()
     elif row['do'] == 'recap':
         from . import recap
         title, text = 'Day recap', recap.recap(now)

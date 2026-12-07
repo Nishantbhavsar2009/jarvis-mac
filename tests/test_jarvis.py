@@ -3,6 +3,7 @@ Runs on a private copy of atticus.py so the wrappers never leak into the other t
 import contextlib
 import importlib.util
 import io
+import subprocess
 import json
 import os
 import sys
@@ -1270,6 +1271,16 @@ class JarvisTests(unittest.TestCase):
                 jarvis.fire(row['id'], now=row['at'])
             self.assertIn('Focus done: 25 minutes. Time for a short break.', said.call_args.args[1])
             self.assertEqual(jarvis._load(focus.STATE, {}), {})
+            self.a.fast('focus for 10 minutes'); first = next(r for r in jarvis.jobs() if r['do'] == 'focus-end')
+            state = jarvis._load(focus.STATE, {}); state['end'] = time.time() - 1; jarvis._save(focus.STATE, state)
+            self.assertIn('Focusing for 20 minutes', self.a.fast('focus for 20 minutes'))          # the ended one is closed first
+            jarvis._save(jarvis.JOBS, jarvis.jobs() + [first])
+            self.assertIsNone(jarvis.fire(first['id'], now=first['at']))                              # its stale timer can't end the new one
+            self.assertEqual(jarvis._load(focus.STATE, {})['minutes'], 20)
+            row = next(r for r in jarvis.jobs() if r['do'] == 'focus-end')
+            with patch.object(jarvis, 'deliver') as said:
+                self.assertIn('Focus done', jarvis.fire(row['id'], now=row['at'] + 3 * 3600))        # Mac slept: apps still come back
+            said.assert_not_called(); self.assertEqual(jarvis._load(focus.STATE, {}), {})
         self.assertEqual(self.calls, [])
 
     def test_habit_log_week_streak_and_undo(self):
@@ -1306,10 +1317,48 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('Say “journal” and what happened.', reply)
         self.assertEqual(self.a.fast('how was my day')[:16], "Here's your day.")
         self.assertEqual(self.a.fast('journal: finished the focus timer and felt good'), 'Saved to your journal.')
+        self.assertIn('looks private', self.a.fast('journal: my password is hunter22'))
+        self.assertNotIn('hunter22', json.dumps(jarvis._load('jarvis-history.json', [])))
         self.assertIn('finished the focus timer and felt good', self.a.fast('read my journal'))
         self.assertIn('finished the focus timer', self.a.fast('read my journal for today'))
         self.assertEqual(self.a.fast('read my journal for yesterday'), 'No journal entries yesterday.')
         self.assertEqual(jarvis.what_to_schedule('recap my day'), {'do': 'recap'})
+        self.assertEqual(self.calls, [])
+
+    def test_coding_agent_works_on_its_own_branch(self):
+        real_run, real_popen = subprocess.run, subprocess.Popen
+        repo = Path(self.root.name) / 'Projects' / 'Demo App'; repo.mkdir(parents=True)
+        git = lambda *a: real_run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True)
+        git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't')
+        (repo / 'main.py').write_text('print(1)\n'); git('add', '.'); git('commit', '-qm', 'one')
+        (repo / 'main.py').write_text('print(2)  # my own unsaved work\n')
+        home = self.home_env()
+        from jarvis import coding
+        (home / 'Projects' / 'notes').mkdir()
+        started = []
+        class P:
+            pid = 999999
+        with patch.object(coding, 'spawn', lambda args, **kw: started.append(args) or P()), \
+             patch.object(coding.subprocess, 'run', real_run), patch.object(coding.subprocess, 'Popen', real_popen):
+            self.assertIsNone(self.a.fast('tell codex to write a poem') if False else coding.handle('tell codex to write a poem', False))   # no project: not ours
+            self.assertIn("isn't a git project", self.a.fast('ask codex to add tests in the notes project'))
+            reply = self.a.fast('ask Codex to add a hello function in the demo app project')
+            self.assertIn('Codex is working on “add a hello function” in Demo App', reply); self.assertIn('your files stay untouched', reply)
+            row = coding.latest()
+            self.assertTrue(row['branch'].startswith('jarvis/add-a-hello-function-'))
+            self.assertIn("codex exec --ignore-user-config", started[0][2]); self.assertIn('--sandbox workspace-write', started[0][2])
+            self.assertIn('already working in Demo App', self.a.fast('ask codex to fix bugs in demo app project'))
+            self.assertIn('has been working on “add a hello function”', self.a.fast("how's the coding agent doing"))
+            Path(row['dir'], 'hello.py').write_text('def hello(): pass\n')                       # what the agent did, in its copy
+            Path(row['log'] + '.exit').write_text('0'); Path(row['last']).write_text('Added hello() in hello.py.')
+            with patch.object(jarvis, 'deliver') as said:
+                coding.finished(row['id'])
+            self.assertIn('Codex finished “add a hello function” in Demo App: 1 file changed', said.call_args.args[1])
+            self.assertIn('hello.py', self.a.fast('what did codex change'))
+            self.assertEqual((repo / 'main.py').read_text(), 'print(2)  # my own unsaved work\n')   # your folder untouched
+            self.assertFalse((repo / 'hello.py').exists())
+            self.prefs({'jarvisPrivacy': True})
+            self.assertIn('Privacy mode is on', self.a.fast('ask codex to add docs in the demo app project'))
         self.assertEqual(self.calls, [])
 
     def test_open_files_by_name_learns_picks_and_leaves_apps_alone(self):
