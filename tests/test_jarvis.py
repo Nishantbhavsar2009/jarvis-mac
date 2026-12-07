@@ -1357,6 +1357,19 @@ class JarvisTests(unittest.TestCase):
             self.assertIn('hello.py', self.a.fast('what did codex change'))
             self.assertEqual((repo / 'main.py').read_text(), 'print(2)  # my own unsaved work\n')   # your folder untouched
             self.assertFalse((repo / 'hello.py').exists())
+            # a later ask without a real project is not sent to the last one (Codex review)
+            self.assertIsNone(coding.handle('ask codex to explain recursion in simple terms', False))
+            # Claude Code: no saved settings, no MCP, no shell or web tools; git hooks never run on Jarvis's behalf
+            cmd = coding.command('claude', 'x', '/wt', '/l')
+            self.assertEqual(cmd[cmd.index('--setting-sources') + 1], ''); self.assertIn('--strict-mcp-config', cmd)
+            self.assertIn('Bash', cmd[cmd.index('--disallowedTools'):])
+            # an agent that finishes before Jarvis's own save still ends up done, never stuck "running"
+            def fast(args, **kw):
+                sid = coding.sessions()[-1]['id']
+                Path(coding.sessions()[-1]['log'] + '.exit').write_text('1'); coding.finished(sid); return P()
+            with patch.object(coding, 'spawn', fast), patch.object(jarvis, 'deliver'):
+                self.a.fast('tell claude code to fix typos in the demo app project')
+            self.assertEqual(coding.latest()['status'], 'failed'); self.assertEqual(coding.latest()['pid'], 999999)
             self.prefs({'jarvisPrivacy': True})
             self.assertIn('Privacy mode is on', self.a.fast('ask codex to add docs in the demo app project'))
         self.assertEqual(self.calls, [])

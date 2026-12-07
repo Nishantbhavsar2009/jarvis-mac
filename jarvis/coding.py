@@ -3,12 +3,14 @@
 Safety by construction: the agent never works in your folder. Jarvis makes a git worktree on a new branch
 (~/Projects/.jarvis-worktrees/<project>-<id>, branch jarvis/<words>-<id>) from your last commit and runs the agent there,
 so your own checkout, uncommitted work and main branch are untouched; merging is yours. Only git projects in ~/Projects.
-Claude Code runs `claude -p` (file edits allowed, no shell); Codex runs `codex exec --sandbox workspace-write` without your
+Claude Code runs `claude -p` (no settings, MCP, shell or web tools; edits only inside the worktree); Codex runs `codex exec --sandbox workspace-write` without your
 ~/.codex config (its sign-in only). Blocked in privacy and local-only mode. Uses plan usage only when you ask.
 When it ends, the same detached shell line runs `atticus.py --jarvis-coding-done ID` (no polling): notification + voice.
 State: jarvis-coding.json (list of sessions); logs in jarvis-coding/<id>.log.
 """
+import contextlib
 import difflib
+import fcntl
 import os
 import re
 import shlex
@@ -39,6 +41,23 @@ def sessions():
 
 def save(rows):
     _j()._save(STATE, rows[-20:])
+
+
+@contextlib.contextmanager
+def locked():
+    """One read-modify-write of jarvis-coding.json at a time (two agents can finish together)."""
+    with open(_j()._path(STATE + '.lock'), 'a') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try: yield
+        finally: fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def update(sid, **changes):
+    with locked():
+        rows = sessions()
+        for r in rows:
+            if r['id'] == sid: r.update(changes)
+        save(rows)
 
 
 def latest():
@@ -78,7 +97,10 @@ def command(agent, task, wt, last):
     if agent == 'codex':
         return ['codex', 'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'workspace-write',
                 '--disable', 'apps', '--disable', 'plugins', '--disable', 'multi_agent', '-c', 'mcp_servers={}', '-C', wt, '-o', last, '--', task]
-    return ['claude', '-p', task, '--permission-mode', 'acceptEdits', '--output-format', 'text']
+    # No user/project settings (so no saved "allow Bash" rules), no MCP servers, no shell or web tools; acceptEdits only
+    # approves edits inside the worktree (its working folder), anything else would need a prompt and is refused in -p mode.
+    return ['claude', '-p', task, '--setting-sources', '', '--strict-mcp-config', '--disallowedTools', 'Bash', 'WebFetch', 'NotebookEdit',
+            '--permission-mode', 'acceptEdits', '--output-format', 'text']
 
 
 def who(s):
@@ -89,11 +111,8 @@ def start(agent, task, words):
     j = _j()
     why = blocked()
     if why: return why
-    prev = latest()
-    project = find_project(words) if words else (prev or {}).get('project')
-    if not project:
-        return (f"I couldn't find a project called “{words}” in your Projects folder." if words else
-                "Which project? Say it like “ask Codex to add tests in the Jarvis project”.")
+    project = find_project(words)
+    if not project: return f"I couldn't find a project called “{words}” in your Projects folder."
     name = os.path.basename(project)
     if not os.path.exists(os.path.join(project, '.git')):
         return f"{name} isn't a git project, so I can't give the agent its own safe copy. Run “git init” there first."
@@ -103,7 +122,8 @@ def start(agent, task, words):
     wt = os.path.join(projects_dir(), '.jarvis-worktrees', f"{re.sub(r'[^A-Za-z0-9]+', '-', name)}-{sid}")
     branch = f"jarvis/{slug(task)}-{sid[:4]}"
     os.makedirs(os.path.dirname(wt), exist_ok=True)
-    made = subprocess.run(['git', '-C', project, 'worktree', 'add', '-b', branch, wt, 'HEAD'], capture_output=True, text=True, timeout=60)
+    # hooksPath=/dev/null: the project's own git hooks (post-checkout…) never run on Jarvis's behalf
+    made = subprocess.run(['git', '-C', project, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-b', branch, wt, 'HEAD'], capture_output=True, text=True, timeout=60)
     if made.returncode: return f"I couldn't make a safe copy of {name}: {(made.stderr or made.stdout).strip()[:160]}"
     logs = j._path('jarvis-coding'); os.makedirs(logs, mode=0o700, exist_ok=True)
     log, last = os.path.join(logs, f'{sid}.log'), os.path.join(logs, f'{sid}.last')
@@ -112,11 +132,16 @@ def start(agent, task, words):
     done = ' '.join(shlex.quote(a) for a in ['/bin/sh', j.A['ME'], '--jarvis-coding-done', sid])
     line = f"cd {shlex.quote(wt)} && {run} > {shlex.quote(log)} 2>&1 < /dev/null; echo $? > {shlex.quote(log + '.exit')}; {done}"
     path = os.pathsep.join([os.environ.get('PATH', ''), os.path.join(j.A['HOME'], '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'])
-    p = spawn(['/bin/sh', '-c', line], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, env={**os.environ, 'PATH': path})
-    row = {'id': sid, 'agent': agent, 'project': project, 'dir': wt, 'branch': branch, 'task': task, 'pid': p.pid,
+    row = {'id': sid, 'agent': agent, 'project': project, 'dir': wt, 'branch': branch, 'task': task, 'pid': None,
            'started': time.time(), 'status': 'running', 'log': log, 'last': last}
-    save(sessions() + [row])
+    with locked(): save(sessions() + [row])   # saved before the agent starts, so a fast finish always finds it
+    try:
+        p = spawn(['/bin/sh', '-c', line], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL, env={**os.environ, 'PATH': path})
+    except OSError as e:
+        update(sid, status='failed', ended=time.time())
+        return f"I couldn't start {who(row)}: {e}"
+    update(sid, pid=p.pid)
     j.A['fast'].cmds = []
     return (f"{who(row)} is working on “{task}” in {name}, on its own branch {branch}, so your files stay untouched. "
             f"I'll tell you when it's done.")
@@ -145,12 +170,13 @@ def summary(s, lines=2):
 def finished(sid):
     """`--jarvis-coding-done ID`: mark it done and tell the user."""
     j = _j()
-    rows = sessions(); s = next((r for r in rows if r['id'] == sid), None)
-    if not s or s.get('status') != 'running': return None
-    try:
-        with open(s['log'] + '.exit') as f: code = int(f.read().strip() or 1)
-    except (OSError, ValueError): code = 1
-    s['status'] = 'done' if code == 0 else 'failed'; s['ended'] = time.time(); save(rows)
+    with locked():
+        rows = sessions(); s = next((r for r in rows if r['id'] == sid), None)
+        if not s or s.get('status') != 'running': return None
+        try:
+            with open(s['log'] + '.exit') as f: code = int(f.read().strip() or 1)
+        except (OSError, ValueError): code = 1
+        s['status'] = 'done' if code == 0 else 'failed'; s['ended'] = time.time(); save(rows)
     if code != 0:
         text = f"{who(s)} stopped with an error on “{s['task']}”. {summary(s, 1)}"
     else:
@@ -169,7 +195,7 @@ def handle(t, live):
         task, words = m[2].strip(), (m[3] or '').strip()
         tail = re.fullmatch(r"(.+) (?:in|on) (?:my |the )?([\w .'-]+)", task, re.I) if not words else None
         if tail and find_project(tail[2]): task, words = tail[1], tail[2]   # "… in Jarvis" without the word "project"
-        if not words and not latest(): return None   # no project said or used before: Atticus's own Codex/agents take it
+        if not words or not find_project(words): return None   # no real project named: Atticus's own Codex/agents take it
         if live: return None
         return start(m[1], task, words)
     if STATUS.fullmatch(s):
@@ -189,11 +215,8 @@ def handle(t, live):
         cur = next((r for r in reversed(sessions()) if r.get('status') == 'running'), None)
         if not cur or live: return None
         try: os.killpg(cur['pid'], signal.SIGTERM)
-        except OSError: pass
-        rows = sessions()
-        for r in rows:
-            if r['id'] == cur['id']: r['status'] = 'stopped'
-        save(rows); j.A['fast'].cmds = []
+        except (OSError, TypeError): pass
+        update(cur['id'], status='stopped'); j.A['fast'].cmds = []
         return f"Stopped the coding agent. What it changed so far stays on branch {cur['branch']}."
     m = OPEN.fullmatch(s)
     if m:

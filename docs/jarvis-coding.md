@@ -11,7 +11,7 @@
 - When it ends: notification + voice ("Codex finished …: 2 files changed on branch …"). No polling: the same detached job
   runs `atticus.py --jarvis-coding-done ID`.
 - Voice: "how's the coding agent doing", "what did Codex change", "open the coding changes in VS Code", "stop the coding agent".
-- Without "in <project>" Jarvis uses the last project; with no earlier project, "tell Codex to …" stays with Atticus.
+- Always say the project ("… in the Jarvis project"); without a real project name, "tell Codex to …" stays with Atticus.
 
 ## Test steps
 1. "Ask Codex to add a comment at the top of README in the Jarvis project". Jarvis says it's working on its own branch.
