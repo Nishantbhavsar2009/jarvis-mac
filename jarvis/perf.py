@@ -119,9 +119,19 @@ def memory_pressured():
     return level not in ('', '1')
 
 
+def low_battery():
+    """On battery at 20% or less (one `pmset -g batt`, ~10 ms, while the user is still talking)."""
+    import subprocess
+    try: out = subprocess.run(['/usr/bin/pmset', '-g', 'batt'], capture_output=True, text=True, timeout=2).stdout
+    except Exception: return False
+    m = re.search(r"(\d+)%;\s*discharging", out)
+    return bool(m and int(m[1]) <= 20)
+
+
 def warm_worker_wanted(g):
     if g['pref']('jarvisMemorySaver', False): return False
-    return not memory_pressured()
+    if g['pref']('jarvisPrivacy', False) or g['pref']('jarvisLocalOnly', False): return False   # cloud AI is blocked anyway
+    return not memory_pressured() and not low_battery()
 
 
 SAVER = re.compile(r"(?:turn (on|off)|enable|disable) (?:the )?memory saver(?: mode)?|(use less memory|save memory)", re.I)

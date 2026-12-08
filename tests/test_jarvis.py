@@ -1772,9 +1772,14 @@ class JarvisTests(unittest.TestCase):
     def test_memory_saver_skips_the_early_claude_worker(self):
         from jarvis import perf
         started = []
-        with patch.dict(self.a.__dict__, {'start_claude': lambda *a, **k: started.append(1) or 'worker'}):
+        with patch.dict(self.a.__dict__, {'start_claude': lambda *a, **k: started.append(1) or 'worker'}), patch.object(perf, 'low_battery', return_value=False):
             self.prefs({'client': 'claude'})
             with patch.object(perf, 'memory_pressured', return_value=False): self.assertEqual(self.a.start_ai(), 'worker')
+            with patch.object(perf, 'memory_pressured', return_value=False), patch.object(perf, 'low_battery', return_value=True):
+                self.assertIsNone(self.a.start_ai())                                         # low battery: no early worker
+            self.prefs({'client': 'claude', 'jarvisPrivacy': True})
+            with patch.object(perf, 'memory_pressured', return_value=False): self.assertIsNone(self.a.start_ai())   # AI is blocked anyway
+            self.prefs({'client': 'claude'})
             with patch.object(perf, 'memory_pressured', return_value=True): self.assertIsNone(self.a.start_ai())   # Mac short of memory
             said, lines = self.output(self.a.fast, 'turn on memory saver')
             self.assertIn('Memory saver is on', said); self.assertIn('⚙ jarvisMemorySaver true', lines)
@@ -1783,6 +1788,7 @@ class JarvisTests(unittest.TestCase):
             with patch.object(perf, 'memory_pressured', return_value=False): self.assertEqual(self.a.start_ai(), 'worker')
         self.assertEqual(len(started), 2)
         self.assertIn(perf.memory_pressured(), (True, False))                             # the real sysctl read works
+        self.assertIn(perf.low_battery(), (True, False))                                  # and the real pmset read
 
     def test_speech_and_hide_when_done_switches(self):
         f = self.a.fast
