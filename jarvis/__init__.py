@@ -522,7 +522,9 @@ def personal(text):
     m = NOTE_GET.fullmatch(t)
     if m:
         key = find_note(_key(m[1]))
-        if key is None: return None   # not a note: Atticus answers ("what's my IP address?")
+        if key is None:   # not a note: maybe a contact ("what's mom's number"), else Atticus answers ("what's my IP address?")
+            from . import contacts
+            return contacts.handle(t, live)
         from . import keychain, safety
         value = keychain.get(key)
         if value is None: return f"I have a note called {key}, but I couldn't read it from your Keychain."
@@ -545,6 +547,10 @@ def personal(text):
         A['fast'].cmds = []
         if not saved: return 'You have no notes yet. Say, for example, "remember my locker code is 2580".'
         return 'Your notes: ' + '; '.join(f'{k}: {v}' for k, v in sorted(saved.items())) + '.'
+
+    from . import contacts
+    done = contacts.handle(t, live)   # "when is Priya's birthday", "what's Sam's email" (read-only Contacts lookup)
+    if done is not None: return done
 
     m = THINGS_ADD.fullmatch(t)
     if m and not re.fullmatch(r"(?:this|that|it)", m[1].strip(), re.I):

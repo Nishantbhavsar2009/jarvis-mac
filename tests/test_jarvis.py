@@ -1504,6 +1504,25 @@ class JarvisTests(unittest.TestCase):
         self.assertEqual([r['text'] for r in jarvis.jobs() if r['kind'] == 'interval'], ['look away from the screen'])
         self.assertEqual(self.calls, [])
 
+    def test_contact_lookups_are_read_only_and_notes_win(self):
+        from jarvis import contacts
+        found = {'Sam Lee': 'Sam Lee\t_$!<Mobile>!$_=+1 555 0100;home=+1 555 0199;\tsam@example.com;\tMarch 4\t1 Main St\n',
+                 'mother': 'Asha Bhavsar\tmobile=+91 98 0000 0000;\t\t\t\n'}
+        def osa(script, *args, timeout=60):
+            self.assertNotRegex(script, r"\b(?:make|delete|save)\b")                       # read-only
+            return found['mother'] if args[1] == 'mother' else found['Sam Lee'] if 'sam' in args[0].lower() else ''
+        with patch.dict(jarvis.A, {'osa': osa}):
+            f = self.a.fast
+            self.assertEqual(f("what's Sam Lee's phone number"), 'Sam Lee: mobile +1 555 0100; home +1 555 0199.')
+            self.assertEqual(f("what's Sam Lee's email"), 'Sam Lee: sam@example.com.')
+            self.assertEqual(f("when is Sam Lee's birthday"), "Sam Lee's birthday is March 4.")
+            self.assertEqual(f("what's mom's number"), 'Asha Bhavsar: mobile +91 98 0000 0000.')
+            self.assertIn("couldn't find Zed in your Contacts", f("what's Zed's number"))
+            f('remember mom\'s number is 12345')
+            self.assertEqual(f("what's mom's number"), "Your mom's number is 12345.")    # your own note wins
+            self.assertIsNone(contacts.handle("what's my IP address", False))
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast
