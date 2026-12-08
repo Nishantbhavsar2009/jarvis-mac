@@ -145,6 +145,17 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - `jarvis/coding.py` (docs/jarvis-coding.md): "ask Codex/Claude Code to … in X project" → git worktree + branch
     `jarvis/…` under ~/Projects/.jarvis-worktrees, detached `codex exec --ignore-user-config --sandbox workspace-write` or
     `claude -p --permission-mode acceptEdits`; done → `--jarvis-coding-done ID` (notify). Status/changes/stop/open by voice.
+  - Night 2 (docs/jarvis-night2.md), all local, hooked in `personal()` right after `coding.handle` (guide → timers → tools):
+    `guide.py` ("what can you do", "help with X"; a test checks every example stays local), `timers.py` (timers = detached
+    `sleep N; atticus.py --jarvis-timer ID`, alarms = once-jobs `do: alarm`, stopwatch, "remind me to … in 20 min / at 5 pm" =
+    Apple Reminder with `remind me date`, undo `task_add`), `tools.py` (units, world clock via zoneinfo, macOS dictionary via
+    ctypes DCSCopyTextDefinition, dice/coin/picks, tip/split, countdowns `jarvis-countdowns.json`, selection word count/case →
+    pbcopy). `study.py` flashcards (`jarvis-flashcards.json`, Leitner boxes; quiz state `jarvis-quiz.json` takes answers for 5 min
+    except command-like words) runs first in the daily loop. `contacts.py` read-only Contacts AppleScript, only after notes miss.
+    Interval nudges: job kind `interval` (launchd StartInterval, `_fire` keeps them inside `day_window()`, not paused/quiet/focus).
+    `study_line()` adds flashcards due, countdowns and tomorrow's alarm to the briefing and day recap. Swift `JarvisCountdown`
+    (menu bar title while a timer/focus/stopwatch runs; checked in `taskDone()` and at launch; pref `jarvisMenuCountdown`).
+    perf: no warm Claude worker in privacy/local-only mode or on battery ≤ 20%.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -221,6 +232,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Control4 smart home by voice** (built 2026-11-30; first voice test worked after Local Network permission). docs/jarvis-control4.md.
 - [x] **Interrupt Jarvis while it talks** (built 2026-11-30; tested by Nishant: works). docs/jarvis-interrupt.md.
 - [x] **Open files by name, home + Mac scenes, focus timer, habit log, day recap/journal, coding agents by voice** (built 2026-12-07 overnight; not yet tested by Nishant).
+- [x] **Night 2: unit conversion, world clock, dictionary, dice/tips, countdowns, text tools, timers, alarms, stopwatch, timed reminders,
+  repeating nudges, flashcards, contacts, help guide, menu bar countdown, battery saver** (built 2026-12-08 overnight; not yet tested by Nishant). docs/jarvis-night2.md.
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
 - [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.
