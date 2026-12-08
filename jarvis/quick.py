@@ -55,6 +55,8 @@ SPEAK_ON = re.compile(r"(?:turn on|enable|start) (?:reading (?:the |your )?answe
 HIDE_OFF = re.compile(r"(?:turn off|disable|stop) (?:auto[- ]?hide|hiding the box|minimi[sz]ing (?:the box )?when (?:done|finished))|keep the box open(?: after (?:tasks|answers))?", re.I)
 INTERRUPT_OFF = re.compile(r"(?:turn off|disable|stop) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|don'?t (?:let me )?interrupt (?:you|jarvis)(?: by voice)?", re.I)
 INTERRUPT_ON = re.compile(r"(?:turn on|enable|allow) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|let me interrupt (?:you|jarvis)(?: by voice)?|listen while (?:you(?:'re| are)? )?(?:talk|speak)ing", re.I)
+COUNTDOWN_OFF = re.compile(r"(?:turn off|hide|disable|remove) (?:the )?(?:menu bar )?countdown(?: in the menu bar)?", re.I)
+COUNTDOWN_ON = re.compile(r"(?:turn on|show|enable) (?:the )?(?:menu bar )?countdown(?: in the menu bar)?", re.I)
 HIDE_ON = re.compile(r"(?:turn on|enable) auto[- ]?hide|(?:hide|minimi[sz]e) (?:the box |yourself )?(?:when|after) (?:you'?re |you are |it'?s )?(?:done|finished)(?: with (?:a |the )?task)?", re.I)
 TRIG = re.compile(r"what(?:'s| is) (?:the )?(sine|cosine|tangent|sin|cos|tan) (?:of )?(-?\d+(?:\.\d+)?)\s*(degrees?|radians?)?|"
                   r"what(?:'s| is) (?:the )?square root of (\d+(?:\.\d+)?)|what(?:'s| is) (?:the )?(?:log|logarithm) (?:of )?(\d+(?:\.\d+)?)", re.I)
@@ -111,7 +113,9 @@ def switches(t):
                                    (HIDE_OFF, 'jarvisHideWhenDone', False, "The box will stay up after tasks, like before."),
                                    (HIDE_ON, 'jarvisHideWhenDone', True, "I'll tuck the box away as soon as each task is done."),
                                    (INTERRUPT_OFF, 'jarvisBargeIn', False, "Okay, I won't listen while I talk. The Jarvis key still stops me."),
-                                   (INTERRUPT_ON, 'jarvisBargeIn', True, "Okay. While I talk, say Jarvis or stop to cut in.")):
+                                   (INTERRUPT_ON, 'jarvisBargeIn', True, "Okay. While I talk, say Jarvis or stop to cut in."),
+                                   (COUNTDOWN_OFF, 'jarvisMenuCountdown', False, "Okay, no countdown in the menu bar."),
+                                   (COUNTDOWN_ON, 'jarvisMenuCountdown', True, "The menu bar will show time left on timers and focus sessions.")):
         if pattern.fullmatch(t):
             import jarvis
             print(f"⚙ {key} {'true' if on else 'false'}", flush=True); jarvis.A['save_pref'](key, on)

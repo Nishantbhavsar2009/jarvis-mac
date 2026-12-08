@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true, "jarvisBargeIn": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true, "jarvisBargeIn": true, "jarvisMenuCountdown": true, "jarvisDayStart": 8, "jarvisDayEnd": 22 /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -11059,6 +11059,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     // After a task: actions and spoken answers hide 1.5 s after they finish (hide() waits for the voice); an unspoken answer
     // stays long enough to read. Never longer than Atticus's own delay; hovering, pinning or typing still keeps the box up.
     static func taskDone() {
+        JarvisCountdown.check()   // a timer, focus session or stopwatch may have started or ended in this ask
         guard Prefs.bool("jarvisHideWhenDone") else { return }
         let n = app.answer.count
         if n > 0 && Prefs.bool("speak") { hideAfterVoice(gen: app.gen) }   // hide() skips the box while it reads aloud
@@ -11137,7 +11138,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
 
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
-        paint(); pickVoice(); JarvisBargeIn.observe()
+        paint(); pickVoice(); JarvisBargeIn.observe(); JarvisCountdown.check()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in clipboardTick() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let name = app.localizedName, name != "Atticus" { appCameForward(name) }
@@ -11155,6 +11156,44 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
         let isStop: (NSEvent) -> Bool = { $0.keyCode == 47 && $0.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option, .command] }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false) } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false); return nil }; return e }
+    }
+}
+// JARVIS: a countdown next to the menu bar icon while a voice timer or focus session runs (or the stopwatch's time).
+// Read from Jarvis's own state files once a second, only while one is active; checked after every ask and at launch, so nothing polls when idle.
+enum JarvisCountdown {
+    static var ticker: Timer?
+    static var folder: String { (Prefs.path as NSString).deletingLastPathComponent }
+    static func json(_ name: String) -> Any? {
+        guard let d = FileManager.default.contents(atPath: folder + "/" + name) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d)
+    }
+    static func label() -> String? {
+        let now = Date().timeIntervalSince1970
+        var ends: [Double] = []
+        if let rows = json("jarvis-timers.json") as? [[String: Any]] { ends += rows.compactMap { ($0["end"] as? NSNumber)?.doubleValue }.filter { $0 > now } }
+        if let f = json("jarvis-focus.json") as? [String: Any], let e = (f["end"] as? NSNumber)?.doubleValue, e > now { ends.append(e) }
+        if let e = ends.min() { return format(e - now) }
+        if let w = json("jarvis-stopwatch.json") as? [String: Any], let st = (w["start"] as? NSNumber)?.doubleValue { return "⏱ " + format(now - st) }
+        return nil
+    }
+    static func format(_ seconds: Double) -> String {
+        let t = max(0, Int(seconds.rounded(.up)))
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+    static func check() {
+        guard Prefs.bool("jarvisMenuCountdown"), label() != nil else { clear(); return }
+        if ticker == nil { ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in tick() } }
+        tick()
+    }
+    static func tick() {
+        guard Prefs.bool("jarvisMenuCountdown"), let l = label() else { clear(); return }
+        bar.item.length = NSStatusItem.variableLength
+        bar.item.button?.title = " " + l
+    }
+    static func clear() {
+        guard ticker != nil else { return }
+        ticker?.invalidate(); ticker = nil
+        bar.paint()   // Atticus's own title and width (empty, or the meeting dot)
     }
 }
 // JARVIS: interrupt Jarvis while it talks (docs/jarvis-interrupt.md). While an answer is read aloud, an on-device recognizer

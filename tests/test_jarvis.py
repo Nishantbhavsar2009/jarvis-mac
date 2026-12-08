@@ -1855,7 +1855,7 @@ class JarvisTests(unittest.TestCase):
 
     def test_speech_and_hide_when_done_switches(self):
         f = self.a.fast
-        for words, line in (('turn off reading answers aloud', '⚙ speak false'), ("don't read answers aloud", '⚙ speak false'),
+        for words, line in (('hide the menu bar countdown', '⚙ jarvisMenuCountdown false'), ('show the countdown in the menu bar', '⚙ jarvisMenuCountdown true'), ('turn off reading answers aloud', '⚙ speak false'), ("don't read answers aloud", '⚙ speak false'),
                             ('just show answers', '⚙ speak false'), ('read answers aloud', '⚙ speak true'),
                             ('turn on voice answers', '⚙ speak true'), ('keep the box open', '⚙ jarvisHideWhenDone false'),
                             ("minimize when you're done", '⚙ jarvisHideWhenDone true'), ('turn off auto hide', '⚙ jarvisHideWhenDone false'),
