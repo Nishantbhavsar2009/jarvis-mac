@@ -897,7 +897,21 @@ def briefing(now=None):
     if A['pref']('jarvisBriefingEmail', False):   # off by default: it reads Mail (macOS asks once)
         from . import comms
         email = comms.briefing_line()
-    return ' '.join(x for x in [hello, weather(), calendar_today(now), tasks_today(), email] if x)
+    return ' '.join(x for x in [hello, weather(), calendar_today(now), tasks_today(), email, study_line()] if x)
+
+
+def study_line():
+    """Briefing extras, local and silent when empty: countdowns this week, flashcards due, alarms set."""
+    out = []
+    try:
+        from . import tools, study, timers
+        out.append(tools.upcoming(7))
+        n = len(study.due())
+        if n: out.append(f"{n} flashcard{'s' if n != 1 else ''} due: say “quiz me”.")
+        al = [r for r in timers.alarms() if r['at'] - _now() < 24 * 3600]
+        if al: out.append('Alarm set for ' + ', '.join(time.strftime('%-I:%M %p', time.localtime(r['at'])) for r in al) + '.')
+    except Exception as e: log_error('briefing extras', e)
+    return ' '.join(x for x in out if x)
 
 
 def tasks_today():

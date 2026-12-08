@@ -1436,6 +1436,7 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('already have', f('biology flashcard: osmosis means something else'))
         self.assertEqual(study.split('question what is 7 times 8 answer 56'), ('what is 7 times 8', '56'))
         self.assertIn('Your decks: biology (2), general (1). 3 due now.', f('list my decks'))
+        self.assertIn('3 flashcards due: say “quiz me”.', jarvis.study_line())                # in the briefing and day recap
         first = f('quiz me on biology')
         self.assertTrue(first.startswith('2 cards due.'), first)
         asked = study.quiz()['card']

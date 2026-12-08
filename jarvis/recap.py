@@ -59,7 +59,7 @@ def recap(now=None):
     cal, nxt = _calendar(today, now)
     try: tasks = j.tasks_today()
     except Exception: tasks = ''
-    parts = [cal, habits.today_line(now), _captures(since), _did(since), (f"Still open: {tasks[0].lower() + tasks[1:]}" if tasks and re.match(r"\d", tasks) else tasks), nxt]
+    parts = [cal, habits.today_line(now), _captures(since), _did(since), (f"Still open: {tasks[0].lower() + tasks[1:]}" if tasks and re.match(r"\d", tasks) else tasks), nxt, j.study_line()]
     body = ' '.join(p for p in parts if p)
     return f"Here's your day. {body} Anything for your journal? Say “journal” and what happened."
 
