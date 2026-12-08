@@ -596,7 +596,7 @@ LEAVING = re.compile(r"(?:i'?m|i am)\s+(?:leaving|heading out|off|going out|out|
                      r"(?:good ?bye|bye|see you(?: later)?)(?:\s+jarvis)?", re.I)
 WHAT_WAS = re.compile(r"what was i (?:doing|working on|looking at)(?: before)?(?: (?:my|the) break)?|where (?:was i|did i leave off)|"
                       r"what did i leave(?: open)?|catch me up", re.I)
-TAKE_BACK = re.compile(r"take me back(?: there)?|(?:re)?open (?:it|that) (?:again|back up)|bring (?:it|that) back(?: now)?|resume (?:that|it|where i was)", re.I)
+TAKE_BACK = re.compile(r"take me back(?: there)?|(?:let'?s )?(?:pick up|continue|carry on|start again) (?:from )?where i (?:left off|was|stopped)|(?:re)?open (?:it|that) (?:again|back up)|bring (?:it|that) back(?: now)?|resume (?:that|it|where i was)", re.I)
 FOLLOWUP = re.compile(r"(?:remind me (?:about|of|to look at|to come back to) (?:this|that|it)|bring (?:this|that|it) back(?: to me)?|"
                       r"come back to (?:this|that))\s+(.+)", re.I)
 LIST_JOBS = re.compile(r"(?:list|show|tell me|what are|read)(?: me)? (?:all )?(?:my |the )?(?:jarvis )?(?:routines|schedules?|scheduled (?:things|jobs)|follow-?ups)|"

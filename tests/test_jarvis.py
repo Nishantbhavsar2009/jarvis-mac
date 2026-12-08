@@ -243,6 +243,7 @@ class JarvisTests(unittest.TestCase):
         with patch.object(jarvis, '_now', return_value=now + 1500):
             self.assertEqual(self.a.fast('what was I doing?'), '25 minutes ago you were in Pages, on “Essay”. Say “take me back” to reopen it.')
         self.assertEqual(self.a.fast('take me back'), 'Reopening Pages, on “Essay”.')
+        self.assertEqual(self.a.fast("let's pick up where I left off"), 'Reopening Pages, on “Essay”.')
 
     def test_leaving_from_a_browser_does_not_press_save(self):
         _, osa_calls = self.phase3_env(front=('Arc', 'Physics notes'))
