@@ -492,7 +492,8 @@ def handle(t, live, now=None):
     if m:
         options = [m[2], m[3]] if m[2] else re.split(r",\s*(?:or\s+)?|\s+or\s+", m[1])
         options = [o.strip(' .') for o in options if o.strip(' .')]
-        if 2 <= len(options) <= 8 and all(len(o.split()) <= 6 for o in options):
+        longest = 2 if m[2] else 6   # "should I study or sleep" is a coin toss; "should I take the job or stay in school" needs real advice
+        if 2 <= len(options) <= 8 and all(len(o.split()) <= longest for o in options):
             return f"I pick {rng().choice(options)}."
     m = TIP.fullmatch(s)
     if m:

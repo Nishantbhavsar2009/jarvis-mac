@@ -1523,6 +1523,22 @@ class JarvisTests(unittest.TestCase):
             self.assertIsNone(contacts.handle("what's my IP address", False))
         self.assertEqual(self.calls, [])
 
+    def test_new_modules_leave_everyday_commands_alone(self):
+        from jarvis import tools, timers, study, guide, contacts
+        phrases = ['open safari', 'what is the capital of peru', 'move chrome to the left', 'play some music', 'what is 16 times 5',
+                   'send a message to mom on whatsapp', 'summarize this article', 'write an email to my teacher', 'what is on my screen',
+                   'translate thank you into spanish', 'search for flights to london', 'what time is it', "what's the weather in tokyo",
+                   'convert this document to pdf', 'should i take the job offer or stay in school', 'turn off the fire alarm in the game',
+                   'set the volume to 30', 'how long is the movie interstellar', 'what does this error mean', 'help me write an essay',
+                   'explain quantum physics', 'take a screenshot', 'remind me about this in 2 hours', 'what is my ip address',
+                   'close all windows', 'open my resume', 'find pdfs i downloaded this week', 'start a scratchpad', 'focus for 25 minutes',
+                   'log a workout', 'how was my day', "what's on my calendar today", 'turn on the living room lights',
+                   'is privacy mode on', 'tell me a joke', 'who won the world cup in 2022']
+        for p in phrases:
+            for mod in (guide, timers, tools, study, contacts):
+                self.assertIsNone(mod.handle(p, False), f'{mod.__name__} took “{p}”')
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast

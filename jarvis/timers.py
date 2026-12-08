@@ -34,7 +34,7 @@ LEFT = re.compile(r"how (?:much time|long)(?: is| do i have)? left(?: on (?:the 
                   r"(?:list|what are) (?:my |the )?timers|(?:" + _LABEL + r" )?timer status", re.I)
 CANCEL = re.compile(r"(?:cancel|stop|delete|remove|clear|end|kill) (?:the |my |all (?:of )?(?:the |my )?)?(?:" + _LABEL + r" )?timers?", re.I)
 ALARM = re.compile(r"(?:set |make )?(?:an |my |the )?alarm (?:for|at) (.+)|wake me(?: up)? (?:at|by|for) (.+)|wake me(?: up)? (tomorrow|in the morning)? ?at (.+)", re.I)
-ALARM_CANCEL = re.compile(r"(?:cancel|delete|remove|turn off|clear|disable) (?:the |my |all (?:of )?(?:the |my )?)?(?:(.+?) )?alarms?|i'?m awake|stop the alarm", re.I)
+ALARM_CANCEL = re.compile(r"(?:cancel|delete|remove|turn off|clear|disable) (?:the |my |all (?:of )?(?:the |my )?)?(?:(.+?) )?alarms?", re.I)
 ALARM_LIST = re.compile(r"(?:list|show|what are) (?:my |the )?alarms|what (?:time )?(?:is|are) my alarms?(?: set for)?|do i have (?:an |any )?alarms?(?: set)?", re.I)
 SW_START = re.compile(r"(?:start|begin|run) (?:a |the |my )?stop ?watch", re.I)
 SW_LAP = re.compile(r"lap|(?:take|mark) (?:a )?lap|stop ?watch lap", re.I)
@@ -334,7 +334,7 @@ def handle(t, live):
     if re.search(r"\bhow (?:much time|long)\b.*\bleft\b", low) and timers() and any(r['end'] > time.time() for r in timers()):
         from . import focus
         if not _j()._load(focus.STATE, {}): return left()
-    if 'alarm' in low or 'wake me' in low or "i'm awake" in low or 'im awake' in low:
+    if 'alarm' in low or 'wake me' in low:
         m = ALARM_LIST.fullmatch(s)
         if m: return list_alarms()
         m = ALARM_CANCEL.fullmatch(s)
