@@ -1480,6 +1480,29 @@ class JarvisTests(unittest.TestCase):
                     self.assertIsNotNone(jarvis.personal(example), example)
         self.assertEqual(self.calls, [])
 
+    def test_repeating_nudges_stay_inside_the_day(self):
+        now, osa = self.phase3_env()                                               # Mon 10:00
+        f = self.a.fast
+        reply = f('remind me to drink water every hour')
+        self.assertTrue(reply.startswith('Done. Every hour: remind you to drink water, between 8:00 AM and 10:00 PM'), reply)
+        row = next(r for r in jarvis.jobs() if r['kind'] == 'interval')
+        import plistlib
+        self.assertEqual(plistlib.loads(Path(jarvis.job_plist(row['id'])).read_bytes())['StartInterval'], 3600)
+        self.assertIn('Every 20 minutes: remind you to look away from the screen', f('every 20 minutes remind me to look away from the screen'))
+        self.assertIn('every 10 minutes up to every 12 hours', f('remind me to blink every 2 minutes'))
+        from jarvis import reminders
+        with patch.object(reminders, 'deliver') as said:
+            self.assertEqual(jarvis.fire(row['id'], now=now), 'drink water'); said.assert_called_once()
+            self.assertIsNone(jarvis.fire(row['id'], now=now + 600))                    # never twice in half a period
+            self.assertIsNone(jarvis.fire(row['id'], now=now + 13 * 3600))              # 23:00: outside the day
+            self.prefs({'client': 'pi', 'paused': True})
+            self.assertIsNone(jarvis.fire(row['id'], now=now + 3600)); self.prefs({'client': 'pi'})
+            self.assertEqual(jarvis.fire(row['id'], now=now + 3600), 'drink water')
+        self.assertIn('Remove “Every hour: remind you to drink water”', f('stop reminding me to drink water'))
+        self.assertIn('Removed', f('yes, remove it'))
+        self.assertEqual([r['text'] for r in jarvis.jobs() if r['kind'] == 'interval'], ['look away from the screen'])
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast

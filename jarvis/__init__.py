@@ -627,6 +627,12 @@ def clock_of(groups):
     return h, mi
 
 
+def day_window():
+    """(start hour, end hour) of the user's day: settings jarvisDayStart/jarvisDayEnd, default 8 to 22."""
+    try: return int(A['pref']('jarvisDayStart', 8)), int(A['pref']('jarvisDayEnd', 22))
+    except (TypeError, ValueError): return 8, 22
+
+
 def fmt_clock(h, m):
     return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
 
@@ -666,6 +672,9 @@ def jobs():
 def job_label(row):
     what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'focus-end': 'end of your focus session', 'recap': 'day recap', 'alarm': 'alarm', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
             'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
+    if row['kind'] == 'interval':
+        n = row['every'] // 60
+        return f"Every {'hour' if n == 60 else f'{n // 60} hours' if n % 60 == 0 else f'{n} minutes'}: {what}"
     if row['kind'] == 'weekly':
         return f"Every {WEEKDAYS_FULL[row['wd']].capitalize()} at {fmt_clock(row['h'], row['m'])}: {what}"
     if row['kind'] == 'once':
@@ -685,6 +694,8 @@ def install_job(row):
            'ProcessType': 'Interactive', 'StandardOutPath': '/dev/null', 'StandardErrorPath': os.path.join(A['DIR'], 'jarvis-jobs.err')}
     if row['kind'] == 'once':
         t = time.localtime(row['at']); job['StartCalendarInterval'] = {'Month': t.tm_mon, 'Day': t.tm_mday, 'Hour': t.tm_hour, 'Minute': t.tm_min}
+    elif row['kind'] == 'interval':   # "every hour": launchd wakes it; _fire keeps it to the day window
+        job['StartInterval'] = int(row['every'])
     elif row['kind'] == 'weekdays':
         job['StartCalendarInterval'] = [{'Weekday': d, 'Hour': row['h'], 'Minute': row['m']} for d in range(1, 6)]
     elif row['kind'] == 'weekly':   # launchd counts Sunday as 0, Python's weekday() counts Monday as 0
@@ -750,6 +761,15 @@ def _fire(identifier, now=None):
     row = next((r for r in jobs() if r['id'] == identifier), None)
     if not row: return None
     now = _now() if now is None else now
+    if row['kind'] == 'interval':   # repeating nudge: only in the day window, not paused, quiet or focusing; never twice in half a period
+        from . import monitor, focus
+        start, end = day_window(); hour = time.localtime(now).tm_hour
+        if not (start <= hour < end) or A['pref']('paused', False) or monitor.quiet_now() or _load(focus.STATE, {}).get('end', 0) > now: return None
+        if now - row.get('last_t', 0) < row['every'] / 2: return None
+        _save(JOBS, [{**r, 'last_t': now} if r['id'] == identifier else r for r in jobs()])
+        from . import reminders
+        reminders.deliver('Reminder', row['text'][0].upper() + row['text'][1:] + '.')
+        return row['text']
     late = due_late(row, now)
     if row['do'] == 'focus-end':   # always clean up (apps back), even late or paused; speak only when on time
         from . import focus
@@ -1032,7 +1052,7 @@ def phase3(t, live):
 
     m = REMOVE_JOB.fullmatch(t)
     if m and jobs():
-        words = _key(m[1]); rows = [r for r in jobs() if r['do'] not in ('proactive-event', 'focus-end')]
+        words = _key(re.sub(r"^reminding me (?:to |about )?|^(?:the )?reminders? (?:to |about )", '', m[1], flags=re.I)); rows = [r for r in jobs() if r['do'] not in ('proactive-event', 'focus-end')]
         numbered = re.fullmatch(r"(?:number |routine )?(\d+)", words)
         hits = [rows[int(numbered[1]) - 1]] if numbered and 0 < int(numbered[1]) <= len(rows) else \
                [r for r in rows if set(words.split()) - {'my', 'the', 'routine'} <= set(_key(job_label(r)).split())]

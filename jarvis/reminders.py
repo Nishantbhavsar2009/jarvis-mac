@@ -17,6 +17,17 @@ INDEX = 'jarvis-triggers-index.json'
 WHEN_APP = re.compile(r"(?:remind me (?:to |about )?(.+?) when i (?:open|launch|start|switch to|go to) (.+)|when i (?:open|launch|start|switch to) (.+?),? remind me (?:to |about )?(.+))", re.I)
 WHEN_PROJECT = re.compile(r"remind me (?:to |about )?(.+?) when i (?:get back to|return to|come back to|next work on|open my|open the) (?:my |the )?(.+?)(?: project)?", re.I)
 WHEN_BACK = re.compile(r"remind me (?:to |about )?(.+?) (?:next time i (?:use|unlock|open) my (?:mac|computer|laptop)|when i(?:'m| am| get) back(?: to my (?:mac|computer|desk))?|when i unlock my (?:mac|computer))", re.I)
+_EVERY = r"every (?:(\d{1,3}|two|three|four|five|ten|fifteen|twenty|thirty|forty five|ninety) (minutes?|mins?|hours?)|(hour|half an? hour|half hour|other hour))"
+INTERVAL = re.compile(r"remind me (?:to )?(.+?) " + _EVERY + r"(?: (?:during the day|while i'?m (?:working|awake|on my mac)))?|" + _EVERY + r",? remind me (?:to )?(.+)", re.I)
+NUMBER_WORDS = {'two': 2, 'three': 3, 'four': 4, 'five': 5, 'ten': 10, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty five': 45, 'ninety': 90}
+
+
+def every_seconds(n, unit, word):
+    if word: return {'hour': 3600, 'other hour': 7200}.get(word.lower(), 1800)
+    value = int(n) if n.isdigit() else NUMBER_WORDS[n.lower()]
+    return value * (3600 if unit.lower().startswith('h') else 60)
+
+
 RECURRING = re.compile(r"remind me (?:to )?(.+?) (every (?:day|morning|evening|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|on weekdays)(?: at (.+))?|"
                        r"(every (?:day|morning|evening|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|on weekdays)(?: at (.+?))?,? remind me (?:to )?(.+)", re.I)
 LOCATION = re.compile(r"remind me .+ when i (?:get|arrive|am|leave|reach)(?: home| to (?:school|work|the office|home)| at .+)", re.I)
@@ -178,6 +189,18 @@ def handle(t, live):
         name = app_name(app)
         add_trigger('app', name, text, snap); j.A['fast'].cmds = []
         return f"I'll remind you to {text.rstrip('.')} when you open {name}."
+    m = INTERVAL.fullmatch(t.rstrip('.!'))
+    if m:
+        text, sec = (m[1], every_seconds(m[2], m[3], m[4])) if m[1] else (m[8], every_seconds(m[5], m[6], m[7]))
+        if not 600 <= sec <= 12 * 3600: return 'I can repeat reminders every 10 minutes up to every 12 hours.'
+        if live: return None
+        row = j.add_job({'do': 'remind', 'kind': 'interval', 'every': sec, 'text': text.strip().rstrip('.')})
+        from . import undo
+        undo.record(f'scheduled “{j.job_label(row)}”', 'job_add', {'id': row['id']})
+        j.A['fast'].cmds = []
+        start, end = j.day_window()
+        return (f"Done. {j.job_label(row)}, between {j.fmt_clock(start, 0)} and {j.fmt_clock(end % 24, 0)}, not in quiet hours or focus sessions. "
+                f"Say “stop the {text.strip().split()[-1]} reminder” to end it.")
     m = RECURRING.fullmatch(t)
     if m:
         if live: return None
