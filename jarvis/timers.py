@@ -150,6 +150,13 @@ def cancel(label=None, all_=False):
     return f"Cancelled {len(hit)} timers." if len(hit) > 1 else f"Cancelled the {hit[0]['label'] + ' ' if hit[0]['label'] else ''}timer."
 
 
+def stop_all():
+    """"Stop everything": waiting timers are cancelled too."""
+    for t in _j()._load(TIMERS, []):
+        if isinstance(t, dict): _kill(t)
+    _j()._save(TIMERS, [])
+
+
 def chime(times=3, sound='Glass'):
     """Play a system sound a few times (stoppable with "stop everything")."""
     from . import safety
@@ -186,18 +193,20 @@ def alarm_time(words, now=None):
     w = re.sub(r"\b(?:please|for me|o'?clock)\b", '', w).strip()
     tomorrow = bool(re.search(r"\btomorrow\b|\bin the morning\b", w))
     w = re.sub(r"\b(?:tomorrow|in the morning|today|tonight)\b", '', w).strip(' ,')
+    w = re.sub(r"^at\s+", '', w)
     m = re.fullmatch(j.CLOCK, w)
     if not m: return None
     word, hour, minute, ampm = m.groups()
     if not word and hour and not ampm:   # no am/pm: the next time that clock comes round ("7" at 10 pm -> 7 am)
         h, mi = int(hour), int(minute or 0)
         if h > 23 or mi > 59: return None
-        if h > 12: return j.next_at(h, mi, now)
+        if h > 12: return j.next_at(h, mi, now, tomorrow=tomorrow and time.localtime(now).tm_hour >= 4)
+        if tomorrow:   # "tomorrow at 7": the morning (at 1 am, "tomorrow" means later today)
+            return j.next_at(h % 12, mi, now, tomorrow=time.localtime(now).tm_hour >= 4)
         return min(j.next_at(h % 12, mi, now), j.next_at(h % 12 + 12, mi, now))
     hm = j.clock_of(m.groups())
     if not hm: return None
-    late_night = time.localtime(now).tm_hour < 4   # at 1 am, "tomorrow at 7" means this morning
-    return j.next_at(*hm, now, tomorrow=tomorrow and not late_night and j.next_at(*hm, now) - now < 12 * 3600 and time.localtime(j.next_at(*hm, now)).tm_yday == time.localtime(now).tm_yday)
+    return j.next_at(*hm, now, tomorrow=tomorrow and time.localtime(now).tm_hour >= 4)   # at 1 am, "tomorrow at 7" means this morning
 
 
 def alarms():

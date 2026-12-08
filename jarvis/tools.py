@@ -358,10 +358,17 @@ def parse_date(words, today=None):
     if m:
         try: return dt.date(int(m[1]), int(m[2]), int(m[3]))
         except ValueError: return None
-    m = re.fullmatch(r"in (\d+|a|an|one|two|three|four|five|six) (day|week|month)s?", w)
+    m = re.fullmatch(r"in (\d{1,4}|a|an|one|two|three|four|five|six) (day|week|month|year)s?", w)
     if m:
         n = int(m[1]) if m[1].isdigit() else NUMWORDS[m[1]]
-        return today + dt.timedelta(days=n * {'day': 1, 'week': 7, 'month': 30}[m[2]])
+        if m[2] in ('month', 'year'):   # calendar months; the 31st becomes the month's last day
+            import calendar
+            months = today.month - 1 + n * (12 if m[2] == 'year' else 1)
+            y, mo = today.year + months // 12, months % 12 + 1
+            if y > 9999: return None
+            return dt.date(y, mo, min(today.day, calendar.monthrange(y, mo)[1]))
+        if n * (7 if m[2] == 'week' else 1) > 36500: return None
+        return today + dt.timedelta(days=n * (7 if m[2] == 'week' else 1))
     m = re.fullmatch(r"(?:(this|next) )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)", w)
     if m:
         ahead = (quick.DAYS.index(m[2]) - today.weekday()) % 7 or 7
@@ -527,6 +534,7 @@ def handle(t, live, now=None):
             if not d: return f"I didn't catch the date for your {name}. Say it like “on March 3”." if m[1] else None
             if live: return None
             key = name.lower().strip()
+            if not m[1] and find(key): return None   # "my exam is on March 3" never replaces a countdown silently
             j._save(COUNTDOWNS, [c for c in countdowns() if c['name'] != key] + [{'name': key, 'date': d.isoformat(), 'added': time.time()}])
             from . import undo
             undo.record(f'added a countdown to your {key}', 'countdown', {'name': key})
@@ -536,8 +544,8 @@ def handle(t, live, now=None):
         if m:
             c = find(m[1] or m[2])
             if not c or live: return None
-            j._save(COUNTDOWNS, [x for x in countdowns() if x['name'] != c['name']]); j.A['fast'].cmds = []
-            return f"Removed the countdown to your {c['name']}."
+            j._save(j.PENDING, {'kind': 'countdown-delete', 'name': c['name'], 't': time.time()}); j.A['fast'].cmds = []
+            return f"Remove the countdown to your {c['name']} ({until(c)})? Say “yes, remove it” to confirm."
         m = CD_ASK.fullmatch(s)
         if m:
             c = find(next(g for g in m.groups() if g))

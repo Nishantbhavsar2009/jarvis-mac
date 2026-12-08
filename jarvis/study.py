@@ -28,7 +28,8 @@ COUNT = re.compile(r"how many flash ?cards(?: do i have)?(?: (?:in|for) (?:my |t
 DELETE = re.compile(r"(?:delete|remove) (?:the |that |my )?(?:last |this )?flash ?card", re.I)
 PASS_THROUGH = re.compile(r"(?:open|close|quit|play|pause|set|turn|switch|stop everything|hide|show my|mute|unmute|volume|lock|search|google|call|text|email|"
                           r"what(?:'s| is| are) (?:the weather|the time|my|on)|what time|who is (?:calling|texting)|remind|add|create|log|focus|timer|define|convert|"
-                          r"can you|could you|would you|please|tell me|hey jarvis|jarvis)\b", re.I)   # still commands during a quiz
+                          r"can you|could you|would you|please|tell me|hey jarvis|jarvis|what|who|where|when|why|how|which|"
+                          r"(?:is|are|can|do|does|did|will|should|would) (?:it|you|i|there|this|that|my|the|we|they)\b)\b", re.I)   # commands and questions still work during a quiz
 ANSWER_WINDOW = 300   # an answer counts for 5 minutes after the question
 
 
@@ -111,8 +112,14 @@ def grade(card_id, right):
 def similar(said, answer):
     a = re.sub(r"[^a-z0-9 ]", '', said.lower()); b = re.sub(r"[^a-z0-9 ]", '', answer.lower())
     a = re.sub(r"^(?:it'?s|its|it is|they are|the answer is|i think|maybe|um|uh)\s+", '', a).strip()
+    a, b = (re.sub(r"^(?:the|a|an)\s+", '', x) for x in (a, b))
     if not a: return False
-    if a == b or (len(a) > 3 and (a in b or b in a)): return True
+    if a == b: return True
+    neg = re.compile(r"\b(?:not|no|never|isn'?t|aren'?t|doesn'?t|don'?t|cannot|can'?t|non)\b")
+    if bool(neg.search(a)) != bool(neg.search(b)): return False   # "not soluble" is not "soluble"
+    if any(x == p + y for p in ('in', 'un', 'non', 'dis', 'im', 'ir', 'il', 'a') for x, y in ((a, b), (b, a))): return False   # "insoluble"
+    if len(b) <= 4 or b.replace(' ', '').isdigit(): return a.replace(' ', '') == b.replace(' ', '')   # short answers and numbers: exact
+    if len(a) > 3 and (a in b or b in a): return True
     stop = {'the', 'a', 'an', 'of', 'is', 'are', 'to', 'and', 'in', 'it', 'its', 'that', 'by'}
     wa, wb = set(a.split()) - stop, set(b.split()) - stop
     if wb and len(wa & wb) / len(wb) >= .6: return True
@@ -127,7 +134,11 @@ def next_card(state, said=''):
     j = _j()
     deck = state.get('deck')
     seen = set(state.get('seen', []))
-    pool = [c for c in due(deck) if c['id'] not in seen] or [c for c in due(deck) if c['id'] in state.get('missed', [])]
+    retried = set(state.get('retried', []))
+    pool = [c for c in due(deck) if c['id'] not in seen]
+    if not pool:   # then each missed card once more, though it is now due tomorrow
+        pool = [c for c in cards() if c['id'] in state.get('missed', []) and c['id'] not in retried]
+        if pool: state = {**state, 'retried': list(retried | {pool[0]['id']})}
     if not pool:
         score = state.get('score', [0, 0])
         j._save(QUIZ, {})
@@ -142,25 +153,51 @@ def answer(state, words):
     card = next((c for c in cards() if c['id'] == state.get('card')), None)
     if not card: return next_card(state)
     score = state.get('score', [0, 0])
+    practice = card['id'] in state.get('retried', [])   # a missed card's second try is practice: it stays due tomorrow
+    def grade_(right):
+        if not practice: grade(card['id'], right)
     if SKIP.fullmatch(words):
         return next_card({**state, 'card': None}, 'Skipped.')
     if SHOW.fullmatch(words) or MISSED.fullmatch(words):
-        grade(card['id'], False)
+        grade_(False)
         return next_card({**state, 'score': [score[0], score[1] + 1], 'missed': state.get('missed', []) + [card['id']]}, f"It's {card['back']}.")
     if GOT.fullmatch(words):
-        grade(card['id'], True)
+        grade_(True)
         return next_card({**state, 'score': [score[0] + 1, score[1] + 1]}, 'Nice.')
     if similar(words, card['back']):
-        grade(card['id'], True)
+        grade_(True)
         return next_card({**state, 'score': [score[0] + 1, score[1] + 1]}, 'Correct!')
-    grade(card['id'], False)
+    grade_(False)
     return next_card({**state, 'score': [score[0], score[1] + 1], 'missed': state.get('missed', []) + [card['id']]},
                      f"Not quite: it's {card['back']}. (Say “I got it” if you meant that.)")
+
+
+YES = re.compile(r"(?:yes|yeah|yep)(?:[,.!]?\s+(?:please|do it|delete it|go ahead|remove it))*|go ahead|do it|delete it", re.I)
+
+
+def confirmed(t, live):
+    """A spoken yes to a pending flashcard or countdown deletion (the hard rule: deleting always asks first)."""
+    j = _j(); p = j._load(j.PENDING, {})
+    if p.get('kind') not in ('flashcard-delete', 'countdown-delete') or time.time() - p.get('t', 0) > 120 or not YES.fullmatch(t.strip().rstrip('.!')): return None
+    if live: return None
+    j._save(j.PENDING, {}); j.A['fast'].cmds = []
+    if p['kind'] == 'flashcard-delete':
+        card = next((c for c in cards() if c['id'] == p['card']), None)
+        if not card: return 'That card is already gone.'
+        remove(card['id'])
+        if quiz().get('card') == card['id']: j._save(QUIZ, {})
+        return f"Deleted the card “{card['front']}”."
+    from . import tools
+    if not tools.find(p['name']): return 'That countdown is already gone.'
+    j._save(tools.COUNTDOWNS, [c for c in tools.countdowns() if c['name'] != p['name']])
+    return f"Removed the countdown to your {p['name']}."
 
 
 def handle(t, live):
     j = _j()
     s = t.strip().rstrip('.!').strip()
+    done = confirmed(s, live)
+    if done is not None: return done
     state = quiz()
     if state.get('card'):
         if STOP.fullmatch(s.rstrip('?')):
@@ -221,7 +258,6 @@ def handle(t, live):
         if not rows: return 'You have no flashcards.'
         if live: return None
         target = next((c for c in rows if c['id'] == state.get('card')), None) or max(rows, key=lambda c: c.get('added', 0))
-        remove(target['id']); j.A['fast'].cmds = []
-        if state.get('card') == target['id']: j._save(QUIZ, {})
-        return f"Deleted the card “{target['front']}”."
+        j._save(j.PENDING, {'kind': 'flashcard-delete', 'card': target['id'], 't': time.time()}); j.A['fast'].cmds = []
+        return f"Delete the card “{target['front']}”? Say “yes, delete it” to confirm."
     return None

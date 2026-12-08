@@ -67,6 +67,10 @@ def stop_local():
     os.makedirs(j.A['DIR'], mode=0o700, exist_ok=True)
     with open(os.path.join(j.A['DIR'], STOP_FILE), 'w') as f: f.write(str(now))
     j._save(j.PENDING, {})
+    try:
+        from . import timers
+        timers.stop_all()   # voice timers waiting to ring
+    except Exception as e: j.log_error('stop timers', e)
     queue = os.path.join(j.A['DIR'], 'routine-queue.jsonl')
     if os.path.exists(queue): open(queue, 'w').close()   # queued routine runs are dropped, not delayed
     for pid in j._load(PIDS, []):

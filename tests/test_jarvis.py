@@ -1398,6 +1398,10 @@ class JarvisTests(unittest.TestCase):
                 self.assertIsNone(timers.ring(tid))                                           # rings once; a cancelled one never
             self.assertTrue(rang.called)
             self.assertEqual(f('cancel all timers'), 'Cancelled the timer.')
+            f('set a timer for 5 minutes')
+            with patch.object(timers, '_kill') as killed:
+                timers.stop_all()                                                             # "stop everything" ends timers too
+            self.assertTrue(killed.called); self.assertEqual(timers.timers(), [])
             self.assertEqual(f('cancel the timer'), "You don't have any timers running.")
         # alarms are Jarvis jobs: listed, cancelled, rung by the scheduler
         reply = f('set an alarm for 7 am')
@@ -1405,9 +1409,14 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('7:00 AM', f('list my alarms'))
         self.assertIn('already have an alarm', f('wake me up at 7 am'))
         row = timers.alarms()[0]
-        with patch.object(timers, 'chime') as rang:
+        order = []
+        real_remove = jarvis.remove_job
+        with patch.object(timers, 'chime', lambda *a, **k: order.append('ring')), \
+             patch.object(jarvis, 'remove_job', lambda i: order.append('remove') or real_remove(i)):
             jarvis.fire(row['id'], now=row['at'] + 30)
-        self.assertTrue(rang.called); self.assertEqual(timers.alarms(), [])
+        self.assertEqual(order, ['ring', 'remove']); self.assertEqual(timers.alarms(), [])   # removing the job ends the process: ring first
+        # "tomorrow at 7" with no am/pm is tomorrow morning (Mon 10:00 → Tue 7:00)
+        self.assertEqual(time.localtime(timers.alarm_time('tomorrow at 7', now))[2:5], (1, 7, 0))
         f('set an alarm for 6:30 am'); self.assertEqual(f('cancel my alarm'), 'Cancelled the 6:30 AM alarm.')
         self.assertEqual(f('list my alarms'), "You don't have any alarms set.")
         # stopwatch
@@ -1446,20 +1455,34 @@ class JarvisTests(unittest.TestCase):
         self.assertTrue(reply.startswith('Correct!'), reply)
         self.assertEqual(next(c for c in study.cards() if c['id'] == asked)['box'], 2)
         second = study.quiz()['card']
+        self.assertIsNone(study.handle('what is 2 plus 2', False))              # a question is not taken as the answer
+        self.assertEqual(study.quiz()['card'], second)
         reply = f('purple elephants')                                            # wrong: told the answer, card back to box 1
         self.assertTrue(reply.startswith("Not quite: it's "), reply)
-        self.assertIn("1 of 2 right", reply)
-        self.assertEqual(next(c for c in study.cards() if c['id'] == second)['box'], 1)
+        self.assertEqual(study.quiz()['card'], second)                           # a missed card comes back once in the same quiz
+        missed = next(c for c in study.cards() if c['id'] == second)
+        reply = f(missed['back'])
+        self.assertTrue(reply.startswith('Correct!'), reply); self.assertIn("2 of 3 right", reply)
+        self.assertEqual(next(c for c in study.cards() if c['id'] == second)['box'], 1)   # but stays in box 1: due tomorrow
+        # answers: negation and short answers are strict
+        self.assertFalse(study.similar('not soluble', 'soluble')); self.assertFalse(study.similar('soluble', 'insoluble'))
+        self.assertTrue(study.similar('the gene', 'gene')); self.assertFalse(study.similar('56', '5'))
+        self.assertFalse(study.similar('cat', 'cab')); self.assertTrue(study.similar('mitochondria', 'the mitochondria'))
         self.assertIn('Nothing is due in biology', f('quiz me on biology'))     # the right one is days away, the missed one tomorrow
         f('quiz me'); self.assertTrue(study.quiz().get('card'))
         self.assertIsNone(study.handle('open safari', False))                   # commands still work during a quiz
         reply = f('show me the answer')
-        self.assertIn("It's the powerhouse of the cell", reply); self.assertIn("That's every card due. You got 0 of 1 right.", reply)
+        self.assertIn("It's the powerhouse of the cell", reply)                  # then the card comes back once for practice
+        reply = f('the powerhouse of the cell'); self.assertIn("That's every card due. You got 1 of 2 right.", reply)
         self.assertEqual(study.quiz(), {})                                        # the quiz ends by itself
         study.grade(study.cards()[0]['id'], True); study._j()._save(study.CARDS, [{**c, 'due': 0} for c in study.cards()])
         f('quiz me'); self.assertEqual(f('stop the quiz'), 'Quiz over.')
         self.assertIn('Removed that flashcard', f('undo that'))
-        self.assertIn('Deleted the card', f('delete the last flashcard'))
+        n = len(study.cards())
+        self.assertIn('Say “yes, delete it”', f('delete the last flashcard'))   # deleting always asks first
+        self.assertEqual(len(study.cards()), n)
+        self.assertIn('Deleted the card', f('yes, delete it'))
+        self.assertEqual(len(study.cards()), n - 1)
         self.assertEqual(self.calls, [])
 
     def test_help_guide_and_its_examples_work_locally(self):
@@ -1572,7 +1595,20 @@ class JarvisTests(unittest.TestCase):
         self.assertIn(target.strftime('%B ') + '3', f('list my countdowns'))
         self.assertIn('Removed the countdown to your exam', f('undo that'))
         self.assertIn('No countdowns yet', f('list my countdowns'))
-        f('my birthday is on june 14'); self.assertIn('birthday', f('delete the birthday countdown'))
+        f('my birthday is on june 14'); before = tools.find('birthday')['date']
+        self.assertIsNone(tools.handle('my birthday is on july 1', False))      # a statement never overwrites a countdown
+        self.assertEqual(tools.find('birthday')['date'], before)
+        self.assertIn('Say “yes, remove it”', f('delete the birthday countdown'))   # deleting asks first
+        self.assertTrue(tools.find('birthday'))
+        self.assertIn('Removed the countdown to your birthday', f('yes, remove it'))
+        self.assertIsNone(tools.find('birthday'))
+        # calendar months, and huge numbers don't crash
+        import datetime as _dt
+        jan31 = _dt.date(2027, 1, 31)
+        self.assertEqual(tools.parse_date('in 1 month', jan31), _dt.date(2027, 2, 28))
+        self.assertEqual(tools.parse_date('in 2 years', jan31), _dt.date(2029, 1, 31))
+        self.assertIsNone(tools.parse_date('in 9999 years', jan31))
+        self.assertIsNone(tools.parse_date('in 9999 weeks', jan31))
         # text tools use the selected text and put results on the clipboard
         copied = []
         with patch.object(tools, 'copy', copied.append), patch.dict(os.environ, {'ATTICUS_SELECTION': 'hello there. general kenobi'}):

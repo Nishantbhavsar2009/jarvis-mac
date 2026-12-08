@@ -779,9 +779,9 @@ def _fire(identifier, now=None):
     late = due_late(row, now)
     if row['do'] == 'focus-end':   # always clean up (apps back), even late or paused; speak only when on time
         from . import focus
-        remove_job(identifier)
         text = focus.finish(session=row.get('session'))
         if text and late is not None and late <= LATE['focus-end'] and not A['pref']('paused', False): deliver('Focus', text)
+        remove_job(identifier)   # last: unloading the running launchd job ends this process
         return text
     slot = time.strftime('%Y-%m-%d', time.localtime(now - (late or 0)))
     if late is None or late > LATE[row['do']] or row.get('last') == slot or A['pref']('paused', False):
@@ -798,12 +798,13 @@ def _fire(identifier, now=None):
         title, text = row['mode'][0].upper() + row['mode'][1:], workspace.enter(row['mode'], scheduled=True) or f"{row['mode']} has no steps."
     elif row['do'] == 'proactive-event':
         from . import proactive
-        remove_job(identifier); proactive.event_due(row)
+        proactive.event_due(row); remove_job(identifier)   # last: unloading the running launchd job ends this process
         return row['text']
     elif row['do'] == 'alarm':
         from . import timers
-        remove_job(identifier)
-        return timers.ring_alarm(row)
+        text = timers.ring_alarm(row)
+        remove_job(identifier)   # last: unloading the running launchd job ends this process
+        return text
     elif row['do'] == 'recap':
         from . import recap
         title, text = 'Day recap', recap.recap(now)
