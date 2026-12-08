@@ -279,6 +279,9 @@ def install(g):
         if sys.argv[1] == '--jarvis-home-login': sys.exit(home.login_cli())
         try: print(home.summary(home.discover())); sys.exit(0)
         except home.HomeError as e: print(e); sys.exit(1)
+    if sys.argv[1:2] == ['--jarvis-timer'] and len(sys.argv) == 3:   # a voice timer's sleep ended
+        from . import timers
+        timers.ring(sys.argv[2]); sys.exit(0)
     if sys.argv[1:2] == ['--jarvis-fire'] and len(sys.argv) == 3:   # a Jarvis job's launchd timer
         fire(sys.argv[2]); sys.exit(0)
     # Attributes Atticus reads from these functions (run.ok, fast.cmds, ...) keep working on the wrappers.
@@ -474,7 +477,9 @@ def personal(text):
     from . import coding
     done = coding.handle(t, live)   # coding agents on their own git branch ("ask Codex to … in the Jarvis project")
     if done is not None: return done
-    from . import tools
+    from . import timers, tools
+    done = timers.handle(t, live)   # timers, alarms, stopwatch, "remind me to … in 20 minutes" (no AI, nothing polls)
+    if done is not None: return done
     done = tools.handle(t, live)    # units, world clock, dictionary, dice, tips, countdowns, text tools (local, no AI)
     if done is not None: return done
     from . import voice
@@ -578,7 +583,7 @@ import uuid
 JOBS = 'jarvis-jobs.json'
 ACTIVITY = 'jarvis-activity.json'
 PENDING = 'jarvis-pending.json'
-LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600, 'proactive-event': 300, 'focus-end': 3600, 'recap': 3 * 3600}   # how late a missed run (Mac asleep) may still happen
+LATE = {'briefing': 4 * 3600, 'mode': 3600, 'followup': 7 * 24 * 3600, 'remind': 6 * 3600, 'proactive-event': 300, 'focus-end': 3600, 'recap': 3 * 3600, 'alarm': 3600}   # how late a missed run (Mac asleep) may still happen
 NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
        'eleven': 11, 'twelve': 12, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty': 40, 'forty five': 45, 'fifty': 50, 'ninety': 90,
        'a couple of': 2, 'couple of': 2, 'a few': 3, 'few': 3}
@@ -657,7 +662,7 @@ def jobs():
 
 
 def job_label(row):
-    what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'focus-end': 'end of your focus session', 'recap': 'day recap', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
+    what = {'proactive-event': 'heads-up for ' + row.get('text', ''), 'briefing': 'morning briefing', 'focus-end': 'end of your focus session', 'recap': 'day recap', 'alarm': 'alarm', 'mode': row.get('mode', ''), 'remind': 'remind you to ' + row.get('text', ''),
             'followup': 'bring back ' + (row.get('snap', {}).get('title') or row.get('snap', {}).get('app') or 'that')}[row['do']]
     if row['kind'] == 'weekly':
         return f"Every {WEEKDAYS_FULL[row['wd']].capitalize()} at {fmt_clock(row['h'], row['m'])}: {what}"
@@ -767,6 +772,10 @@ def _fire(identifier, now=None):
         from . import proactive
         remove_job(identifier); proactive.event_due(row)
         return row['text']
+    elif row['do'] == 'alarm':
+        from . import timers
+        remove_job(identifier)
+        return timers.ring_alarm(row)
     elif row['do'] == 'recap':
         from . import recap
         title, text = 'Day recap', recap.recap(now)

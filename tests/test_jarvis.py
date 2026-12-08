@@ -1374,6 +1374,58 @@ class JarvisTests(unittest.TestCase):
             self.assertIn('Privacy mode is on', self.a.fast('ask codex to add docs in the demo app project'))
         self.assertEqual(self.calls, [])
 
+    def test_timers_alarms_stopwatch_and_timed_reminders(self):
+        now, osa = self.phase3_env()
+        from jarvis import timers
+        f = self.a.fast
+        self.assertEqual(timers.seconds('1 hour 30 minutes'), 5400); self.assertEqual(timers.seconds('ninety seconds'), 90)
+        self.assertEqual(timers.seconds('half an hour'), 1800)
+        started = []
+        class P: pid = 4242
+        with patch.object(timers, 'spawn', lambda args, **kw: started.append(args) or P()):
+            self.assertTrue(f('set a timer for 10 minutes').startswith('Timer set for 10 minutes, until '))
+            self.assertIn('sleep 600; exec', started[0][2]); self.assertIn('--jarvis-timer', started[0][2])
+            self.assertTrue(f('pasta timer for 8 minutes').startswith('Pasta timer set for 8 minutes'))
+            self.assertTrue(f('set a 90 second timer').startswith('Timer set for 1 minute 30 seconds'))
+            self.assertRegex(f('how much time is left on my timer'), r"left on your timer.*left on the pasta timer|left on the pasta timer.*left on your timer")
+            self.assertIn('pasta timer', f('how long is left on the pasta timer'))
+            self.assertIn('You have 3 timers', f('cancel the timer'))
+            self.assertEqual(f('cancel the pasta timer'), 'Cancelled the pasta timer.')
+            tid = timers.timers()[0]['id']
+            with patch.object(timers, 'chime') as rang:
+                self.assertEqual(timers.ring(tid), 'Your 10 minutes timer is done.')
+                self.assertIsNone(timers.ring(tid))                                           # rings once; a cancelled one never
+            self.assertTrue(rang.called)
+            self.assertEqual(f('cancel all timers'), 'Cancelled the timer.')
+            self.assertEqual(f('cancel the timer'), "You don't have any timers running.")
+        # alarms are Jarvis jobs: listed, cancelled, rung by the scheduler
+        reply = f('set an alarm for 7 am')
+        self.assertTrue(reply.startswith('Alarm set for 7:00 AM '), reply)
+        self.assertIn('7:00 AM', f('list my alarms'))
+        self.assertIn('already have an alarm', f('wake me up at 7 am'))
+        row = timers.alarms()[0]
+        with patch.object(timers, 'chime') as rang:
+            jarvis.fire(row['id'], now=row['at'] + 30)
+        self.assertTrue(rang.called); self.assertEqual(timers.alarms(), [])
+        f('set an alarm for 6:30 am'); self.assertEqual(f('cancel my alarm'), 'Cancelled the 6:30 AM alarm.')
+        self.assertEqual(f('list my alarms'), "You don't have any alarms set.")
+        # stopwatch
+        self.assertEqual(f('start a stopwatch'), 'Stopwatch started.')
+        self.assertTrue(f('lap').startswith('Lap 1: '))
+        self.assertIn('on the stopwatch', f('how long has the stopwatch been running'))
+        self.assertTrue(f('stop the stopwatch').startswith('Stopped at '))
+        self.assertIn("isn't running", f('stop the stopwatch'))
+        # timed reminders: a real Apple Reminder with an alert time; undo removes it
+        reply = f('remind me to call mom in 20 minutes')
+        self.assertTrue(reply.startswith("I'll remind you to call mom at "), reply); self.assertIn('iPhone', reply)
+        script, args = next(c for c in osa if 'remind me date' in c[0])
+        self.assertEqual(args[0], 'Call mom'); self.assertTrue(1190 <= int(args[1]) <= 1200)
+        self.assertIn("I'll remind you to take your medicine at 5:00 PM", f('remind me at 5 pm to take my medicine'))
+        self.assertIn('Removed “Take my medicine”', f('undo that'))
+        self.assertIsNone(timers.handle('remind me about this in 2 hours', False))           # follow-ups keep their own path
+        self.assertIsNone(timers.handle('remind me to stretch every day at 9', False))      # recurring: reminders.py
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast
