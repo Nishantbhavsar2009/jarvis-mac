@@ -460,8 +460,8 @@ def personal(text):
     done = safety.handle(t, live)
     if done is not None: return done
     if not knowledge.capturing():   # an open scratchpad owns everything said
-        from . import focus, habits, recap
-        for daily in (focus.handle, habits.handle, recap.handle):   # focus timer, habit log, day recap and journal
+        from . import focus, habits, recap, study
+        for daily in (study.handle, focus.handle, habits.handle, recap.handle):   # flashcard quiz (answers first), focus timer, habits, recap
             done = daily(t, live)
             if done is not None: return done
     attached = _turn.get('extra')

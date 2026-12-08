@@ -1426,6 +1426,40 @@ class JarvisTests(unittest.TestCase):
         self.assertIsNone(timers.handle('remind me to stretch every day at 9', False))      # recurring: reminders.py
         self.assertEqual(self.calls, [])
 
+    def test_flashcards_quiz_with_spaced_repetition(self):
+        from jarvis import study
+        f = self.a.fast
+        self.assertIn('no flashcards yet', f('quiz me'))
+        self.assertIn('Added to your general deck (1 card)', f('add a flashcard: mitochondria is the powerhouse of the cell'))
+        self.assertIn('biology deck', f('biology flashcard: osmosis means water moving through a membrane'))
+        self.assertIn('biology deck (2 cards)', f('add to my biology deck: what is the unit of heredity? answer: gene'))
+        self.assertIn('already have', f('biology flashcard: osmosis means something else'))
+        self.assertEqual(study.split('question what is 7 times 8 answer 56'), ('what is 7 times 8', '56'))
+        self.assertIn('Your decks: biology (2), general (1). 3 due now.', f('list my decks'))
+        first = f('quiz me on biology')
+        self.assertTrue(first.startswith('2 cards due.'), first)
+        asked = study.quiz()['card']
+        card = next(c for c in study.cards() if c['id'] == asked)
+        reply = f(card['back'])                                                  # the right answer, said out loud
+        self.assertTrue(reply.startswith('Correct!'), reply)
+        self.assertEqual(next(c for c in study.cards() if c['id'] == asked)['box'], 2)
+        second = study.quiz()['card']
+        reply = f('purple elephants')                                            # wrong: told the answer, card back to box 1
+        self.assertTrue(reply.startswith("Not quite: it's "), reply)
+        self.assertIn("1 of 2 right", reply)
+        self.assertEqual(next(c for c in study.cards() if c['id'] == second)['box'], 1)
+        self.assertIn('Nothing is due in biology', f('quiz me on biology'))     # the right one is days away, the missed one tomorrow
+        f('quiz me'); self.assertTrue(study.quiz().get('card'))
+        self.assertIsNone(study.handle('open safari', False))                   # commands still work during a quiz
+        reply = f('show me the answer')
+        self.assertIn("It's the powerhouse of the cell", reply); self.assertIn("That's every card due. You got 0 of 1 right.", reply)
+        self.assertEqual(study.quiz(), {})                                        # the quiz ends by itself
+        study.grade(study.cards()[0]['id'], True); study._j()._save(study.CARDS, [{**c, 'due': 0} for c in study.cards()])
+        f('quiz me'); self.assertEqual(f('stop the quiz'), 'Quiz over.')
+        self.assertIn('Removed that flashcard', f('undo that'))
+        self.assertIn('Deleted the card', f('delete the last flashcard'))
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast
