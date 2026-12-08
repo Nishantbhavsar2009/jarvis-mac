@@ -1460,6 +1460,25 @@ class JarvisTests(unittest.TestCase):
         self.assertIn('Deleted the card', f('delete the last flashcard'))
         self.assertEqual(self.calls, [])
 
+    def test_help_guide_and_its_examples_work_locally(self):
+        from jarvis import guide, timers
+        now, osa = self.phase3_env()
+        f = self.a.fast
+        self.assertIn('Say “help with timers”', f('what can you do'))
+        self.assertTrue(f('help with timers').startswith('Timers, alarms and reminders. Try: “set a timer for 10 minutes”'))
+        self.assertTrue(f('what can I say about flashcards').startswith('Studying.'))
+        self.assertTrue(f('give me a tip').startswith('Try saying “'))
+        self.assertIsNone(guide.handle('help with my homework essay on rome', False))
+        # every example in the newest topics is answered locally, without an AI brain
+        class P: pid = 1
+        with patch.object(timers, 'spawn', return_value=P()), patch.object(timers, 'chime'), patch('jarvis.tools.copy'), \
+             patch.dict(os.environ, {'ATTICUS_SELECTION': 'some selected words'}):
+            for key in ('timers', 'study', 'tools', 'habits'):
+                for example in guide.TOPICS[key][1]:
+                    if example.startswith(('focus for', 'start a pomodoro', 'define', 'how do you spell')): continue   # covered in their own tests
+                    self.assertIsNotNone(jarvis.personal(example), example)
+        self.assertEqual(self.calls, [])
+
     def test_everyday_tools_answer_locally(self):
         from jarvis import tools
         f = self.a.fast

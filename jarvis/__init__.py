@@ -477,7 +477,9 @@ def personal(text):
     from . import coding
     done = coding.handle(t, live)   # coding agents on their own git branch ("ask Codex to … in the Jarvis project")
     if done is not None: return done
-    from . import timers, tools
+    from . import timers, tools, guide
+    done = guide.handle(t, live)    # "what can you do", "help with timers", "give me a tip"
+    if done is not None: return done
     done = timers.handle(t, live)   # timers, alarms, stopwatch, "remind me to … in 20 minutes" (no AI, nothing polls)
     if done is not None: return done
     done = tools.handle(t, live)    # units, world clock, dictionary, dice, tips, countdowns, text tools (local, no AI)
