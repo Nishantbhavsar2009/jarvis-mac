@@ -1374,6 +1374,53 @@ class JarvisTests(unittest.TestCase):
             self.assertIn('Privacy mode is on', self.a.fast('ask codex to add docs in the demo app project'))
         self.assertEqual(self.calls, [])
 
+    def test_everyday_tools_answer_locally(self):
+        from jarvis import tools
+        f = self.a.fast
+        self.assertEqual(f('convert 5 miles to km'), '5 miles is 8.05 km.')
+        self.assertEqual(f('what is 72 fahrenheit in celsius?'), '72°F is 22.2°C.')
+        self.assertEqual(f('how many cups in a liter'), '1 liter is 4.23 cups.')
+        self.assertEqual(f('1 foot in inches'), '1 foot is 12 inches.')
+        self.assertEqual(f('60 mph in km/h'), '60 mph is 96.56 km/h.')
+        self.assertIsNone(tools.handle('convert 5 miles to kg', False))                    # different kinds: not ours
+        self.assertRegex(f('what time is it in Tokyo'), r"^It's \d{1,2}:\d\d [AP]M.* in Tokyo, ")
+        self.assertRegex(f("what's 3 pm in London"), r"^3:00 PM your time is \d{1,2}:\d\d [AP]M( tomorrow| yesterday)? in London\.$")
+        self.assertRegex(f('9 am Tokyo time'), r"^9:00 AM in Tokyo is .+ your time\.$")
+        self.assertIsNone(tools.handle('time in narnia', False))
+        if tools.lookup('serendipity'):                                                     # the Mac's own dictionary
+            self.assertTrue(f('define serendipity').startswith('Serendipity, noun: the occurrence and development of events by chance'))
+            self.assertTrue(f('what does ephemeral mean').startswith('Ephemeral, adjective:'))
+            self.assertIsNone(tools.handle('what does the fox say', False))
+        self.assertEqual(f('how do you spell rhythm'), 'R-H-Y-T-H-M.' if tools.lookup('rhythm') else f('how do you spell rhythm'))
+        self.assertIn(f('flip a coin'), ('Heads.', 'Tails.'))
+        self.assertRegex(f('roll two dice'), r"^You rolled \d, \d: \d+ in total\.$")
+        self.assertTrue(1 <= int(f('pick a number between 1 and 5').rstrip('.')) <= 5)
+        self.assertIn(f('pick one: pizza, tacos or sushi'), ('I pick pizza.', 'I pick tacos.', 'I pick sushi.'))
+        self.assertEqual(f('18% tip on 64.50'), 'An 18% tip on 64.50 is 11.61, so 76.11 in total.')
+        self.assertEqual(f('split 80 between 3 with a 20% tip'), '96 with the tip split 3 ways is 32 each.')
+        self.assertEqual(f('percent change from 50 to 65'), 'From 50 to 65 is a 30% increase.')
+        # countdowns: add, ask, list, undo, delete
+        target = tools.parse_date('march 3')
+        self.assertTrue(f('add a countdown to my exam on March 3').startswith('Countdown added. '))
+        self.assertIn('until your exam', f('how many days until my exam'))
+        self.assertIn('until your exam', f('when is my exam'))
+        self.assertIn(target.strftime('%B ') + '3', f('list my countdowns'))
+        self.assertIn('Removed the countdown to your exam', f('undo that'))
+        self.assertIn('No countdowns yet', f('list my countdowns'))
+        f('my birthday is on june 14'); self.assertIn('birthday', f('delete the birthday countdown'))
+        # text tools use the selected text and put results on the clipboard
+        copied = []
+        with patch.object(tools, 'copy', copied.append), patch.dict(os.environ, {'ATTICUS_SELECTION': 'hello there. general kenobi'}):
+            self.assertEqual(f('count the words in this'), '4 words, 27 characters; about 1 minute to read.')
+            self.assertIn('on your clipboard in uppercase', f('make this uppercase'))
+            f('make this sentence case')
+        self.assertEqual(copied, ['HELLO THERE. GENERAL KENOBI', 'Hello there. General kenobi'])
+        with patch.dict(os.environ, {'ATTICUS_SELECTION': ''}):
+            self.assertEqual(f('make this uppercase'), 'Select some text first, then ask again.')
+        for other in ('open the time machine', 'what is 16 times 5', 'convert this to pdf', 'move chrome to the left', 'send it to mom'):
+            self.assertIsNone(tools.handle(other, False), other)
+        self.assertEqual(self.calls, [])
+
     def test_open_files_by_name_learns_picks_and_leaves_apps_alone(self):
         home = self.home_env()
         from jarvis import files

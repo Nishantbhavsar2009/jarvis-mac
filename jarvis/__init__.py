@@ -474,6 +474,9 @@ def personal(text):
     from . import coding
     done = coding.handle(t, live)   # coding agents on their own git branch ("ask Codex to … in the Jarvis project")
     if done is not None: return done
+    from . import tools
+    done = tools.handle(t, live)    # units, world clock, dictionary, dice, tips, countdowns, text tools (local, no AI)
+    if done is not None: return done
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass

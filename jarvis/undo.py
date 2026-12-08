@@ -134,6 +134,10 @@ def undo(row):
         if d.get('music'):
             j.A['osa']('repeat with a in {"Spotify", "Music"}\nif application a is running then tell application a to pause\nend repeat', timeout=5)
             said += ' Music paused.'
+    elif kind == 'countdown':
+        from . import tools
+        j._save(tools.COUNTDOWNS, [c for c in tools.countdowns() if c['name'] != d['name']])
+        said = f"Removed the countdown to your {d['name']}."
     elif kind == 'habit':
         from . import habits
         said = 'Removed that from your habit log.' if habits.remove(d['id']) else 'That entry is already gone.'
