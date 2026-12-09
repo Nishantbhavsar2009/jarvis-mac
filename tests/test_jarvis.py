@@ -1546,8 +1546,133 @@ class JarvisTests(unittest.TestCase):
             self.assertIsNone(contacts.handle("what's my IP address", False))
         self.assertEqual(self.calls, [])
 
+    def test_maths_dates_and_numbers_answer_locally(self):
+        import datetime as _dt
+        from jarvis import calc
+        day = _dt.date(2026, 12, 9)   # a Wednesday
+        c = lambda q: calc.handle(q, False, day)
+        self.assertEqual(c('what day is March 3'), 'Wednesday, March 3, 2027, in 84 days.')
+        self.assertEqual(c('when is Thanksgiving'), 'Thanksgiving is Thursday, November 25, 2027, in 351 days.')
+        self.assertEqual(c('when is easter 2027'), 'Easter is Sunday, March 28, 2027, in 109 days.')
+        self.assertEqual(c('how many days until christmas'), '16 days until Christmas (Friday, December 25).')
+        self.assertEqual(c("how many days until new years eve"), "22 days until New Year's Eve (Thursday, December 31).")
+        self.assertEqual(c("what's the date in 45 days"), '45 days from today is Saturday, January 23, 2027.')
+        self.assertEqual(c('what was the date 100 days ago'), '100 days ago was Monday, August 31.')
+        self.assertTrue(c('how many days between June 1 and August 15').startswith('75 days between June 1'))
+        self.assertEqual(c('what week is it'), "It's week 50 of 2026.")
+        self.assertEqual(c('how many days are left in the year'), '22 days left in the year after today.')
+        self.assertEqual(c('how old is someone born on May 1 2009'), '17 years old. They turn 18 on May 1, 2027.')
+        self.assertEqual(c('20 is what percent of 80'), '20 is 25% of 80.')
+        self.assertEqual(c('30% off 45'), '30% off 45 is 31.5. You save 13.5.')
+        self.assertEqual(c('increase 50 by 10%'), '50 plus 10% is 55.')
+        self.assertEqual(c('average of 85, 92 and 78'), 'The average of those 3 numbers is 85.')
+        self.assertEqual(c('median of 3 9 4 1'), 'The median of those 4 numbers is 3.5.')
+        self.assertEqual(c('what do I need on my final to get an 80 if I have an 85 and the final is worth 30%'), 'You need 68.3% on the final to finish with 80.')
+        self.assertIn('out of reach', c('what do I need on my final to get a 90 if I have an 85 and the final is worth 30%'))
+        self.assertEqual(c('is 97 prime'), 'Yes, 97 is prime.'); self.assertEqual(c('is 91 prime'), "No, 91 isn't prime: it's 7 × 13.")
+        self.assertEqual(c('prime factors of 360'), '360 = 2^3 × 3^2 × 5.')
+        self.assertEqual(c('gcd of 12 and 18'), 'The greatest common factor of 12 and 18 is 6.')
+        self.assertEqual(c('lcm of 4, 6 and 10'), 'The least common multiple of 4, 6 and 10 is 60.')
+        self.assertEqual(c('42 in binary'), '42 in binary is 101010.'); self.assertEqual(c('hex ff in decimal'), 'Hex FF is 255 in decimal.')
+        self.assertEqual(c('1999 in roman numerals'), '1999 in Roman numerals is MCMXCIX.'); self.assertEqual(c('MCMXCIV in numbers'), 'MCMXCIV is 1994.')
+        self.assertEqual(c('write 1234 in words'), 'One thousand two hundred and thirty-four.')
+        self.assertIsNone(c('is 99999999999999999 prime'))                                    # too big: no long hang
+        self.assertEqual(calc.easter(2025), _dt.date(2025, 4, 20)); self.assertEqual(calc.easter(2024), _dt.date(2024, 3, 31))
+        for other in ('when is my exam', 'when is the meeting', 'what day is it', 'what is 16 times 5', 'who won the world cup in 2022',
+                      'how long is the movie interstellar', 'focus for 25 minutes', 'set a timer for 10 minutes'):
+            self.assertIsNone(c(other), other)
+        self.assertEqual(self.a.fast('20 is what percent of 80'), '20 is 25% of 80.')         # wired into Jarvis
+        self.assertEqual(self.calls, [])
+
+    def test_science_answers_locally(self):
+        import datetime as _dt
+        from jarvis import science
+        f = self.a.fast
+        self.assertEqual(len(science.ELEMENTS), 118)
+        self.assertEqual(f("what's the atomic number of iron"), "Iron's atomic number is 26.")
+        self.assertEqual(f('what element is Fe'), 'Iron (Fe) is element 26, with an atomic mass of 55.845.')
+        self.assertEqual(f('symbol for gold'), 'The symbol for gold is Au.')
+        self.assertEqual(f('what is element 79'), 'Gold (Au) is element 79, with an atomic mass of 196.97.')
+        self.assertIn('299,792,458', f('speed of light'))
+        self.assertIn('6.02214076', f("what's Avogadro's number"))
+        new_moon = _dt.datetime(2024, 1, 11, 11, 57, tzinfo=_dt.timezone.utc)                # a real new moon
+        self.assertTrue(science.handle("what's the moon phase", False, new_moon).startswith("It's a new moon"))
+        self.assertIn('full moon', science.handle("what's the moon phase", False, new_moon + _dt.timedelta(days=14.8)))
+        for other in ('what is love', 'tell me about yourself', 'what is e', 'what element is a', 'how far is it to london'):
+            self.assertIsNone(science.handle(other, False), other)
+
+    def test_jokes_quotes_facts_nato_morse_and_breathing(self):
+        from jarvis import fun, safety
+        f = self.a.fast
+        jokes = {f('tell me a joke') for _ in range(8)}
+        self.assertEqual(len(jokes), 8)                                                       # no repeats in a row
+        self.assertIn(f('another one'), fun.JOKES)
+        self.assertTrue(f('motivate me').startswith('“'))
+        self.assertIn(f('tell me a fun fact'), fun.FACTS)
+        self.assertEqual(f('spell Nishant in the NATO alphabet'), 'Nishant: November India Sierra Hotel Alfa November Tango.')
+        self.assertEqual(f('SOS in Morse code'), 'SOS in Morse code: ... --- ...  (/ separates words)')
+        self.assertEqual(f('what does ... --- ... mean in morse'), 'That\'s “SOS” in Morse code.')
+        started = []
+        class P: pid = 777
+        with patch.object(fun.subprocess, 'Popen', lambda args, **kw: started.append(args) or P()), patch.object(safety, 'track_pid') as tracked:
+            self.assertIn("Let's breathe", f('help me breathe'))
+        self.assertIn('Breathe in', started[0][2]); tracked.assert_called_with(777)          # "stop everything" ends it
+        self.assertEqual(self.calls, [])
+
+    def test_spending_log_with_budget_and_undo(self):
+        from jarvis import expenses
+        f = self.a.fast
+        self.assertIn('No spending logged yet', f('how much did I spend this week'))
+        self.assertTrue(f('I spent $12.50 on lunch').startswith('Logged $12.50 for lunch (food). Today: $12.50.'))
+        self.assertTrue(f('spent 40 dollars on gas').startswith('Logged $40 for gas (transport).'))
+        self.assertTrue(f('log 15 for movie tickets').startswith('Logged $15 for movie tickets (fun).'))   # the usual currency is assumed
+        self.assertIn('Removed that expense', f('undo that'))
+        self.assertIn('You spent $52.50 today (2 items): mostly transport $40, food $12.50.', f('how much did I spend today'))
+        self.assertEqual(f('how much have I spent on food this month'), '$12.50 on food this month (1 item).')
+        self.assertIn('$40 gas', f('list my expenses today'))
+        self.assertIn('$247.50 left', f('set my monthly budget to 300'))
+        self.assertIn('$247.50 left', f('how much budget do I have left'))
+        self.assertIsNone(expenses.handle('my score was 90', False))                           # not spending
+        self.assertIsNone(expenses.handle('log a workout', False))
+        self.assertEqual(oct(os.stat(os.path.join(jarvis.A['DIR'], expenses.EXPENSES)).st_mode & 0o777), '0o600')
+        self.assertEqual(self.calls, [])
+
+    def test_keep_awake_and_device_batteries(self):
+        from jarvis import macx, safety
+        f = self.a.fast
+        started = []
+        class P: pid = 999999
+        with patch.object(macx.subprocess, 'Popen', lambda args, **kw: started.append(args) or P()), patch.object(safety, 'track_pid'):
+            self.assertIn('stay awake until', f('keep my Mac awake for 2 hours'))
+        self.assertEqual(started[0], ['/usr/bin/caffeinate', '-di', '-t', '7200'])
+        self.assertEqual(macx.duration('20 hours'), 12 * 3600)                                # capped
+        self.assertEqual(macx.duration(None), 2 * 3600)
+        with patch.object(macx.os, 'killpg') as killed, patch.object(macx, '_alive', lambda pid: True):
+            self.assertIn('sleep normally', f('let my Mac sleep'))
+        self.assertFalse(jarvis._load(macx.AWAKE, {}))
+        profile = json.dumps({'SPBluetoothDataType': [{'device_connected': [{'My AirPods Pro': {'device_batteryLevelLeft': '81%', 'device_batteryLevelRight': '15%',
+                                                                                              'device_batteryLevelCase': '78%', 'device_minorType': 'Headphones'}}]}]})
+        ioreg = '+-o AppleDeviceManagementHIDEventService\n  "Product" = "Magic Mouse"\n  "BatteryPercent" = 64\n'
+        def run(args, **kw):
+            class R: stdout = profile if 'system_profiler' in args[0] else ioreg
+            return R()
+        with patch.object(macx.subprocess, 'run', run):
+            self.assertEqual(f("what's my AirPods battery"), 'My AirPods Pro: left 81%, right 15%, case 78%. My AirPods Pro is low: worth charging.')
+            self.assertEqual(f('how much battery does my mouse have'), 'Magic Mouse: 64%.')
+        self.assertIsNone(macx.handle("how's my battery health", False))                      # the Mac's own battery: system.py
+        self.assertEqual(self.calls, [])
+
+    def test_key_down_preload_covers_every_jarvis_module(self):
+        import importlib, pkgutil
+        from jarvis import perf
+        names = {m.name for m in pkgutil.iter_modules([os.path.dirname(jarvis.__file__)])}
+        for name in perf.PRELOAD:
+            self.assertIn(name, names); importlib.import_module('jarvis.' + name)
+        handlers = {n for n in names if n not in ('keychain', 'destinations', 'routing', 'perf', 'shortcuts', 'workspace')}
+        self.assertEqual(handlers - set(perf.PRELOAD), set())                                 # a new module must be preloaded too
+
     def test_new_modules_leave_everyday_commands_alone(self):
-        from jarvis import tools, timers, study, guide, contacts
+        from jarvis import tools, timers, study, guide, contacts, calc, science, fun, macx, expenses
         phrases = ['open safari', 'what is the capital of peru', 'move chrome to the left', 'play some music', 'what is 16 times 5',
                    'send a message to mom on whatsapp', 'summarize this article', 'write an email to my teacher', 'what is on my screen',
                    'translate thank you into spanish', 'search for flights to london', 'what time is it', "what's the weather in tokyo",
@@ -1558,7 +1683,7 @@ class JarvisTests(unittest.TestCase):
                    'log a workout', 'how was my day', "what's on my calendar today", 'turn on the living room lights',
                    'is privacy mode on', 'tell me a joke', 'who won the world cup in 2022']
         for p in phrases:
-            for mod in (guide, timers, tools, study, contacts):
+            for mod in (guide, timers, tools, study, contacts, calc, science, macx, expenses) + ((fun,) if 'joke' not in p else ()):
                 self.assertIsNone(mod.handle(p, False), f'{mod.__name__} took “{p}”')
         self.assertEqual(self.calls, [])
 

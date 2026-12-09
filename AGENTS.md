@@ -156,6 +156,13 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
     `study_line()` adds flashcards due, countdowns and tomorrow's alarm to the briefing and day recap. Swift `JarvisCountdown`
     (menu bar title while a timer/focus/stopwatch runs; checked in `taskDone()` and at launch; pref `jarvisMenuCountdown`).
     perf: no warm Claude worker in privacy/local-only mode or on battery ≤ 20%.
+  - Batch 3 (docs/jarvis-night3.md), all local, hooked in `personal()` right after `tools.handle` (calc → science → fun → macx);
+    `expenses.handle` runs in the daily loop before habits. `calc.py` (dates, moving holidays, ages, percent/discounts, grades,
+    primes/gcd, bases/roman/words), `science.py` (118 elements, constants, computed moon phase), `fun.py` (jokes/quotes/facts with
+    no-repeat memory `jarvis-fun.json`, NATO/Morse, spoken box breathing tracked for stop), `expenses.py` (`jarvis-expenses.json`
+    0600, keyword categories, monthly budget, undo kind `expense`), `macx.py` (`caffeinate -di -t` ≤ 12 h in `jarvis-awake.json`,
+    undo kind `awake`; Bluetooth batteries via system_profiler + ioreg). `perf.preload()` imports every handler module in a daemon
+    thread in the key-down `--wait` process (saves ~80 ms after release); a test fails if a new module is missing from `PRELOAD`.
   - `jarvis/keychain.py` (Phase 5): secrets in the login Keychain via `/usr/bin/security` (values on stdin);
     with `ATTICUS_DIR` set (tests) it uses a private file instead and never touches the real Keychain.
 - Brains: Atticus `client` setting = preferred brain (`claude` = Claude Code on the Claude plan, `pi` = Codex via Pi on the ChatGPT plan).
@@ -234,6 +241,8 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
 - [x] **Open files by name, home + Mac scenes, focus timer, habit log, day recap/journal, coding agents by voice** (built 2026-12-07 overnight; not yet tested by Nishant).
 - [x] **Night 2: unit conversion, world clock, dictionary, dice/tips, countdowns, text tools, timers, alarms, stopwatch, timed reminders,
   repeating nudges, flashcards, contacts, help guide, menu bar countdown, battery saver** (built 2026-12-08 overnight; not yet tested by Nishant). docs/jarvis-night2.md.
+- [x] **Batch 3: date maths, holidays, percent/grades, primes/number formats, periodic table, constants, moon, spending log + budget,
+  jokes/quotes/facts, NATO/Morse, breathing, keep awake, device batteries, key-down preload (~80 ms faster)** (built 2026-12-09; not yet tested by Nishant). docs/jarvis-night3.md.
 - [ ] Phase 13: Future You integration.
 - [x] **Phase 14: Performance, reliability and security audit** (2026-11-30). docs/jarvis-phase14-audit.md.
 - [x] **Phase 15: Proactive intelligence** (authorized and built 2026-11-30; not yet tested by Nishant). docs/jarvis-phase15.md.

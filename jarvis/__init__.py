@@ -460,8 +460,8 @@ def personal(text):
     done = safety.handle(t, live)
     if done is not None: return done
     if not knowledge.capturing():   # an open scratchpad owns everything said
-        from . import focus, habits, recap, study
-        for daily in (study.handle, focus.handle, habits.handle, recap.handle):   # flashcard quiz (answers first), focus timer, habits, recap
+        from . import focus, habits, recap, study, expenses
+        for daily in (study.handle, focus.handle, expenses.handle, habits.handle, recap.handle):   # flashcard quiz (answers first), focus timer, spending, habits, recap
             done = daily(t, live)
             if done is not None: return done
     attached = _turn.get('extra')
@@ -484,6 +484,10 @@ def personal(text):
     if done is not None: return done
     done = tools.handle(t, live)    # units, world clock, dictionary, dice, tips, countdowns, text tools (local, no AI)
     if done is not None: return done
+    from . import calc, science, fun, macx
+    for extra in (calc.handle, science.handle, fun.handle, macx.handle):   # dates/maths/numbers, science, jokes/NATO/breathing, keep awake/device batteries
+        done = extra(t, live)
+        if done is not None: return done
     from . import voice
     try: voice.refresh()   # keeps the speech hints current; never in the way of an answer
     except Exception: pass

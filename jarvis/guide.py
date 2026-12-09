@@ -11,6 +11,15 @@ TOPICS = {
               'focus for 25 minutes', 'start a pomodoro', 'define photosynthesis', 'how do you spell necessary', 'add a countdown to my exam on March 3']),
     'tools': ('Quick tools', ['convert 5 miles to km', '72 fahrenheit in celsius', 'what time is it in Tokyo', "what's 3 pm in London",
               'flip a coin', 'roll two dice', '18% tip on 64.50', 'split 120 four ways', 'count the words in this', 'make this uppercase']),
+    'maths': ('Maths and dates', ['what day is March 3', 'how many days until Thanksgiving', "what's the date in 45 days", '20 is what percent of 80',
+              '30% off 45', 'average of 85, 92 and 78', 'what do I need on my final to get a 90 if I have an 85 and the final is worth 30%',
+              'is 97 prime', '42 in binary', '1999 in roman numerals']),
+    'science': ('Science', ["what's the atomic number of iron", 'what element is Fe', 'speed of light', "what's Avogadro's number",
+                "what's the moon phase", 'when is the next full moon']),
+    'money': ('Spending', ['I spent 12 dollars on lunch', 'how much did I spend this week', 'how much have I spent on food this month',
+              'set my monthly budget to 300', 'how much budget do I have left', 'list my expenses today']),
+    'fun': ('Fun and calm', ['tell me a joke', 'another one', 'motivate me', 'tell me a fun fact', 'spell Nishant in the NATO alphabet',
+            'SOS in Morse code', 'help me breathe']),
     'files': ('Files and clipboard', ['open my resume', 'open the Jarvis folder', 'find PDFs I downloaded this week', 'open the last screenshot',
               'what did I copy earlier', 'tell me when my download finishes']),
     'notes': ('Notes, tasks and ideas', ['remember my locker code is 2580', 'add buy milk to my tasks', 'note that the meeting moved to Friday',
@@ -18,7 +27,8 @@ TOPICS = {
     'calendar': ('Calendar and email', ["what's on my calendar today", 'when am I free tomorrow', 'any emails that need a reply',
                  'give me my morning briefing', 'recap my day']),
     'mac': ('Your Mac', ['open Safari and put it on the left', 'how much storage do I have left', "how's my battery health", 'which apps are using the most CPU',
-            'turn on dark mode', 'set volume to 30', 'save this layout as coding', "I'm leaving"]),
+            'turn on dark mode', 'set volume to 30', 'save this layout as coding', "I'm leaving",
+            'keep my Mac awake for 2 hours', "what's my AirPods battery"]),
     'modes': ('Modes and routines', ['create a study mode', 'add Notion to study mode', 'study mode', 'exit study mode', 'goodnight mode',
               'run focus mode every weekday at 9', 'list my routines']),
     'home': ('Smart home', ['turn on the living room lights', 'dim the bedroom lights to 30', "what's on in the kitchen", 'open the curtains']),
@@ -28,11 +38,13 @@ TOPICS = {
 }
 ALIASES = {'timer': 'timers', 'alarm': 'timers', 'alarms': 'timers', 'reminders': 'timers', 'reminder': 'timers', 'stopwatch': 'timers',
            'flashcards': 'study', 'flashcard': 'study', 'focus': 'study', 'school': 'study', 'homework': 'study', 'exams': 'study',
-           'conversion': 'tools', 'converting': 'tools', 'units': 'tools', 'math': 'tools', 'maths': 'tools', 'time zones': 'tools', 'dictionary': 'tools',
+           'conversion': 'tools', 'converting': 'tools', 'units': 'tools', 'time zones': 'tools', 'dictionary': 'tools',
            'file': 'files', 'documents': 'files', 'clipboard': 'files', 'note': 'notes', 'tasks': 'notes', 'ideas': 'notes', 'journal': 'notes',
            'email': 'calendar', 'mail': 'calendar', 'schedule': 'calendar', 'meetings': 'calendar', 'apps': 'mac', 'windows': 'mac',
            'battery': 'mac', 'computer': 'mac', 'system': 'mac', 'routines': 'modes', 'mode': 'modes', 'lights': 'home', 'control4': 'home',
-           'smart home': 'home', 'habit': 'habits', 'code': 'coding', 'codex': 'coding', 'claude code': 'coding', 'privacy': 'safety', 'undo': 'safety'}
+           'smart home': 'home', 'habit': 'habits', 'math': 'maths', 'dates': 'maths', 'numbers': 'maths', 'grades': 'maths', 'percent': 'maths',
+           'percentages': 'maths', 'calculator': 'maths', 'chemistry': 'science', 'physics': 'science', 'elements': 'science', 'moon': 'science',
+           'spending': 'money', 'expenses': 'money', 'budget': 'money', 'jokes': 'fun', 'quotes': 'fun', 'breathing': 'fun', 'relaxing': 'fun', 'code': 'coding', 'codex': 'coding', 'claude code': 'coding', 'privacy': 'safety', 'undo': 'safety'}
 OVERVIEW = re.compile(r"what (?:else )?can you do(?: for me)?|what are you able to do|help(?: me)?|what can i (?:say|ask)(?: you)?|"
                       r"what (?:commands|features) do you have|show me what you can do|list your (?:features|commands|skills)", re.I)
 TOPIC = re.compile(r"(?:help|tips?)(?: me)? (?:with|on|for|about) (?:the |my )?(.+)|what can (?:you|i) (?:do|say|ask)(?: you)? (?:with|about|for) (?:the |my )?(.+)|"
@@ -51,8 +63,8 @@ def topic(words):
 def handle(t, live):
     s = t.strip().rstrip('?.!').strip()
     if OVERVIEW.fullmatch(s):
-        names = [TOPICS[k][0].lower() for k in ('timers', 'study', 'tools', 'files', 'notes', 'calendar', 'mac', 'modes', 'home', 'habits')]
-        return ("I can help with " + ', '.join(names[:-1]) + f", and {names[-1]}; anything else goes to Claude or Codex. "
+        return ("Timers, studying, maths and dates, science, spending, files, notes, calendar and email, your Mac, modes, the smart home, "
+                "habits and a few jokes, all on this Mac; anything else goes to Claude or Codex. "
                 "Say “help with timers” (or any of those) for examples, or “give me a tip”.")
     m = TOPIC.fullmatch(s)
     if m:

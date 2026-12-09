@@ -144,6 +144,12 @@ def undo(row):
     elif kind == 'habit':
         from . import habits
         said = 'Removed that from your habit log.' if habits.remove(d['id']) else 'That entry is already gone.'
+    elif kind == 'expense':
+        from . import expenses
+        said = 'Removed that expense.' if expenses.remove(d['id']) else 'That expense is already gone.'
+    elif kind == 'awake':
+        from . import macx
+        said = 'Your Mac can sleep normally again.' if macx.stop() else 'Your Mac was already sleeping normally.'
     elif kind == 'home':
         from . import home
         try: said = home.restore(d)

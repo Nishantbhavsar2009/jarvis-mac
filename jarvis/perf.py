@@ -77,6 +77,24 @@ def install(g):
         window_summary.__wrapped__ = original_summary
         g['window_summary'] = window_summary
 
+    # 2b. Preload. Each ask is a fresh Python started at key-down that waits for the words. Loading Jarvis's modules (~300
+    #     patterns to compile, ~0.1 s) used to happen after release; now it overlaps the user's speech in a daemon thread.
+    import sys
+    if sys.argv[1:] == ['--wait']:
+        threading.Thread(target=preload, daemon=True).start()
+
+
+PRELOAD = ('safety', 'knowledge', 'focus', 'habits', 'recap', 'study', 'comms', 'files', 'clipboard', 'monitor', 'coding', 'guide',
+           'timers', 'tools', 'calc', 'science', 'fun', 'expenses', 'macx', 'voice', 'reminders', 'agenda', 'home', 'quick', 'system',
+           'proactive', 'undo', 'contacts')
+
+
+def preload():
+    import importlib
+    for name in PRELOAD:
+        try: importlib.import_module('jarvis.' + name)
+        except Exception: pass   # a missing or broken module shows up (and is logged) when it is really used
+
 
 # 3. Codex (Pi) streaming. Atticus showed Pi's answer only when it was complete (5-6 s); Pi streams its words from ~2 s.
 #    A one-line hook in run_pi passes each event here; this emits the same lines the Claude path does:
