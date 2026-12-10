@@ -2037,12 +2037,24 @@ class JarvisTests(unittest.TestCase):
                             ('turn on voice answers', '⚙ speak true'), ('keep the box open', '⚙ jarvisHideWhenDone false'),
                             ("minimize when you're done", '⚙ jarvisHideWhenDone true'), ('turn off auto hide', '⚙ jarvisHideWhenDone false'),
                             ('turn off interrupting', '⚙ jarvisBargeIn false'), ('let me interrupt you', '⚙ jarvisBargeIn true'),
-                            ("don't let me interrupt you", '⚙ jarvisBargeIn false'), ('turn on voice interruptions', '⚙ jarvisBargeIn true')):
+                            ("don't let me interrupt you", '⚙ jarvisBargeIn false'), ('turn on voice interruptions', '⚙ jarvisBargeIn true'),
+                            ('keep listening when locked', '⚙ jarvisWakeSaver false'), ('turn off wake word saver', '⚙ jarvisWakeSaver false'),
+                            ('turn on the wake word saver', '⚙ jarvisWakeSaver true'), ('save battery on the wake word', '⚙ jarvisWakeSaver true')):
             said, lines = self.output(f, words)
             self.assertIn(line, lines, words); self.assertTrue(said, words)
         self.assertFalse(json.loads(Path(self.a.PREFS).read_text())['jarvisHideWhenDone'])
         self.assertNotEqual(self.output(f, 'stop talking')[1][:1], ['⚙ speak false'])   # Atticus's own "stop talking" is untouched
         self.assertEqual(self.calls, [])
+
+    def test_wake_word_saver_is_wired(self):
+        # Battery/CPU saver: the wake word waits while locked/display off/low battery and its recognizer skips silence.
+        root = Path(__file__).resolve().parent.parent
+        swift, html = (root / 'Atticus.swift').read_text(), (root / 'ui/settings.html').read_text()
+        self.assertIn('"jarvisWakeSaver": true', swift)
+        self.assertIn('(JarvisPower.wakeWait ?? "", JarvisPower.wakeWait != nil)', swift)   # the hook in wakeTick's wait list
+        self.assertIn('JarvisWakeGate.make { request.append($0) }', swift)                   # the hook on the wake mic
+        self.assertIn('JarvisPower.observe()', swift)
+        self.assertIn('data-k="jarvisWakeSaver"', html)
 
     # Control4 (docs/jarvis-control4.md): every HTTP call is faked; the Keychain is the test file under ATTICUS_DIR.
     def home_fake(self, director_items=(), fail_first_401=False):

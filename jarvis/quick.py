@@ -55,6 +55,8 @@ SPEAK_ON = re.compile(r"(?:turn on|enable|start) (?:reading (?:the |your )?answe
 HIDE_OFF = re.compile(r"(?:turn off|disable|stop) (?:auto[- ]?hide|hiding the box|minimi[sz]ing (?:the box )?when (?:done|finished))|keep the box open(?: after (?:tasks|answers))?", re.I)
 INTERRUPT_OFF = re.compile(r"(?:turn off|disable|stop) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|don'?t (?:let me )?interrupt (?:you|jarvis)(?: by voice)?", re.I)
 INTERRUPT_ON = re.compile(r"(?:turn on|enable|allow) (?:voice )?interrupt(?:ions?|ing)(?: you| jarvis)?|let me interrupt (?:you|jarvis)(?: by voice)?|listen while (?:you(?:'re| are)? )?(?:talk|speak)ing", re.I)
+SAVER_OFF = re.compile(r"(?:turn off|disable|stop) (?:the )?(?:wake ?word |battery )saver|keep listening (?:for (?:the wake ?word|jarvis) )?(?:when|while) (?:the (?:mac|screen) is |it'?s |i'?m )?(?:locked|asleep|away)|listen (?:for jarvis )?(?:when|while) (?:the (?:mac|screen) is )?locked", re.I)
+SAVER_ON = re.compile(r"(?:turn on|enable|start) (?:the )?(?:wake ?word |battery )saver|(?:save|reduce) (?:the )?(?:battery|cpu)(?: usage)? (?:on|of|from) (?:the )?wake ?word|stop listening (?:when|while) (?:the (?:mac|screen) is )?locked", re.I)
 COUNTDOWN_OFF = re.compile(r"(?:turn off|hide|disable|remove) (?:the )?(?:menu bar )?countdown(?: in the menu bar)?", re.I)
 COUNTDOWN_ON = re.compile(r"(?:turn on|show|enable) (?:the )?(?:menu bar )?countdown(?: in the menu bar)?", re.I)
 HIDE_ON = re.compile(r"(?:turn on|enable) auto[- ]?hide|(?:hide|minimi[sz]e) (?:the box |yourself )?(?:when|after) (?:you'?re |you are |it'?s )?(?:done|finished)(?: with (?:a |the )?task)?", re.I)
@@ -114,6 +116,8 @@ def switches(t):
                                    (HIDE_ON, 'jarvisHideWhenDone', True, "I'll tuck the box away as soon as each task is done."),
                                    (INTERRUPT_OFF, 'jarvisBargeIn', False, "Okay, I won't listen while I talk. The Jarvis key still stops me."),
                                    (INTERRUPT_ON, 'jarvisBargeIn', True, "Okay. While I talk, say Jarvis or stop to cut in."),
+                                   (SAVER_OFF, 'jarvisWakeSaver', False, "Okay, I'll listen for my name even when the screen is locked or the battery is low. That uses more battery."),
+                                   (SAVER_ON, 'jarvisWakeSaver', True, "Wake word saver is on: I stop listening while the screen is locked, the display is off or the battery is low, and ignore silence."),
                                    (COUNTDOWN_OFF, 'jarvisMenuCountdown', False, "Okay, no countdown in the menu bar."),
                                    (COUNTDOWN_ON, 'jarvisMenuCountdown', True, "The menu bar will show time left on timers and focus sessions.")):
         if pattern.fullmatch(t):

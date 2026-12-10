@@ -187,7 +187,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["ATTICUS_DIR"] ?? NSString(string: "~/.config/atticus").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true, "jarvisBargeIn": true, "jarvisMenuCountdown": true, "jarvisDayStart": 8, "jarvisDayEnd": 22 /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": false, "wakeWordName": "Jarvis", "jarvisFallback": true, "jarvisRouting": "auto", "jarvisPrivacy": false, "jarvisAIDictation": false, "jarvisLocalOnly": false, "jarvisTaskDestination": "reminders", "jarvisReminderSpeak": true, "jarvisReminderFocus": false, "jarvisBriefingTasks": true, "jarvisBriefingEmail": false, "jarvisClipboard": false, "jarvisClipboardPaused": false, "jarvisNotifyFailures": false, "jarvisQuietStart": "off", "jarvisQuietEnd": "off", "jarvisProactive": true, "jarvisProactiveEvents": true, "jarvisProactiveDeadlines": true, "jarvisProactiveSystem": true, "jarvisProactiveResume": true, "jarvisProactiveEmail": false, "jarvisProactiveSpeak": false, "jarvisProactiveMaxPerHour": 3, "jarvisMemorySaver": false, "jarvisHideWhenDone": true, "jarvisBargeIn": true, "jarvisMenuCountdown": true, "jarvisDayStart": 8, "jarvisDayEnd": 22, "jarvisWakeSaver": true /* JARVIS */, "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "drawModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "modelSuggestions": true,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
@@ -3787,7 +3787,8 @@ final class App: NSObject, WKScriptMessageHandler {
             ("shortcut", shortcutDown || dictateShortcutDown), ("box", panel.isVisible && !handsFree),
             ("speaking", voice?.isRunning == true || drawing.voice?.isRunning == true), ("sound", cueSound?.isPlaying == true || Date() < cueEnds),
             ("onboarding", onboarding.win != nil), ("mic permission", AVCaptureDevice.authorizationStatus(for: .audio) != .authorized),
-            ("speech permission", SFSpeechRecognizer.authorizationStatus() != .authorized)]
+            ("speech permission", SFSpeechRecognizer.authorizationStatus() != .authorized),
+            (JarvisPower.wakeWait ?? "", JarvisPower.wakeWait != nil)]   // JARVIS: locked screen, display off, low battery
         let why = waits.first { $0.1 }?.0 ?? ""
         if why != wakeWhy { wakeWhy = why; NSLog("Wake word: %@", why.isEmpty ? "listening" : "waits (\(why))") }   // app.err shows why it is not listening
         guard why.isEmpty else {
@@ -3822,7 +3823,7 @@ final class App: NSObject, WKScriptMessageHandler {
                 }
             }
         }
-        wakeMic.start(device, sampleRate: 16000, { request.append($0) }) { [weak self] result in
+        wakeMic.start(device, sampleRate: 16000, JarvisWakeGate.make { request.append($0) }) { [weak self] result in   // JARVIS: silence gate
             guard let self, wakeID == id else { return }
             if case .failure(let error) = result { NSLog("Wake word: mic error %@", error.localizedDescription); wakeFailed() }
         }
@@ -11098,6 +11099,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     // Phase 7: battery monitoring on macOS's own power-source events (no polling). jarvis/system.py checks alerts and drain.
     static var lastPowerEvent = Date.distantPast, lastSource = ""
     static func powerChanged() {
+        JarvisPower.battery()
         let source = (IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?) ?? ""
         guard source != lastSource || Date().timeIntervalSince(lastPowerEvent) > 45 else { return }   // at most every 45 s unless plugged/unplugged
         lastPowerEvent = Date(); lastSource = source
@@ -11124,6 +11126,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
     static var lastClip = NSPasteboard.general.changeCount
     static func clipboardTick() {
         let pb = NSPasteboard.general
+        guard Prefs.bool("jarvisClipboard") else { return }   // off: don't even ask the pasteboard server each second
         guard pb.changeCount != lastClip else { return }
         lastClip = pb.changeCount
         guard Prefs.bool("jarvisClipboard"), !Prefs.bool("jarvisClipboardPaused"), !Prefs.bool("jarvisPrivacy") else { return }
@@ -11138,7 +11141,7 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
 
     static func start() {
         shared.inner = bar; bar.item.menu?.delegate = shared
-        paint(); pickVoice(); JarvisBargeIn.observe(); JarvisCountdown.check()
+        paint(); pickVoice(); JarvisBargeIn.observe(); JarvisCountdown.check(); JarvisPower.observe()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in clipboardTick() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
             if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let name = app.localizedName, name != "Atticus" { appCameForward(name) }
@@ -11156,6 +11159,75 @@ final class JarvisSafety: NSObject, NSMenuDelegate {
         let isStop: (NSEvent) -> Bool = { $0.keyCode == 47 && $0.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option, .command] }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false) } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in if isStop(e) { stopEverything(keepCurrent: false); return nil }; return e }
+    }
+}
+// JARVIS: battery and CPU saver for the wake word (jarvisWakeSaver, default on). Measured before: Apple's speech model ran on
+// every bit of mic audio all day (~5% CPU in localspeechrecognition + ~4% in Atticus, even in a silent room, even when locked).
+// Now the mic closes while the screen is locked, the display sleeps, or the battery is at 20% or less (unplugged), and while it
+// listens the recognizer only gets audio that is louder than the room (JarvisWakeGate). All event-driven: nothing new polls.
+enum JarvisPower {
+    static var locked = false, displayAsleep = false, lowBattery = false
+    static var wakeWait: String? {   // why the wake word waits; nil = listen (Atticus's wakeTick logs it to app.err)
+        guard Prefs.bool("jarvisWakeSaver") else { return nil }
+        return locked ? "screen locked" : displayAsleep ? "display asleep" : lowBattery ? "battery 20% or less" : nil
+    }
+    static func battery() {
+        let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
+        let list = info.flatMap { IOPSCopyPowerSourcesList($0)?.takeRetainedValue() as? [CFTypeRef] } ?? []
+        lowBattery = list.contains { ps in
+            guard let info, let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
+                  let now = d[kIOPSCurrentCapacityKey] as? Int, let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { return false }
+            return now * 100 <= max * 20
+        }
+    }
+    static func observe() {
+        battery()
+        let dn = DistributedNotificationCenter.default(), ws = NSWorkspace.shared.notificationCenter
+        dn.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in locked = true; app.wakeTick() }
+        dn.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in locked = false; app.wakeTick() }
+        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in displayAsleep = true; app.wakeTick() }
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in displayAsleep = false; app.wakeTick() }
+    }
+}
+// JARVIS: the wake word's recognizer hears only sound louder than the room, plus ~0.75 s from just before it (the start of
+// "Jarvis") and 2 s after. Silence never reaches Apple's speech model. The mic hands over ~10 ms chunks, too jumpy to judge one
+// by one (room noise poked over any line every second), so loudness is judged per 100 ms window. Runs on the mic queue.
+final class JarvisWakeGate {
+    private var floor: Float = 0, hangUntil = 0.0, preroll: [AVAudioPCMBuffer] = [], prerollFrames = 0
+    private var window: [AVAudioPCMBuffer] = [], windowFrames = 0, windowEnergy: Float = 0
+    private static var seen = 0, passed = 0   // across the recognizer's 50 s restarts (same mic queue)
+    private let feed: (AVAudioPCMBuffer) -> Void
+    init(_ feed: @escaping (AVAudioPCMBuffer) -> Void) { self.feed = feed }
+    static func make(_ feed: @escaping (AVAudioPCMBuffer) -> Void) -> (AVAudioPCMBuffer) -> Void {
+        guard Prefs.bool("jarvisWakeSaver") else { return feed }
+        let gate = JarvisWakeGate(feed); return { gate.take($0) }
+    }
+    static func energy(_ b: AVAudioPCMBuffer) -> Float {   // sum of squares
+        guard let ch = b.floatChannelData?[0] else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(b.frameLength) { sum += ch[i] * ch[i] }
+        return sum
+    }
+    // The room's level falls fast and rises slowly, so a voice never becomes "the room"; loud = ~6 dB over it (or a set minimum).
+    static func isLoud(_ rms: Float, floor: Float) -> Bool { rms > Swift.max(floor * 2, 0.002) }
+    func take(_ b: AVAudioPCMBuffer, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        window.append(b); windowFrames += Int(b.frameLength); windowEnergy += Self.energy(b)
+        guard windowFrames >= 1600 else { return }   // 100 ms at 16 kHz
+        let rms = (windowEnergy / Float(windowFrames)).squareRoot(), chunk = window
+        window = []; windowFrames = 0; windowEnergy = 0
+        if floor == 0 { floor = rms }
+        let loud = Self.isLoud(rms, floor: floor)
+        floor = rms < floor ? floor * 0.7 + rms * 0.3 : floor * 0.99 + rms * 0.01
+        Self.seen += 1
+        if Self.seen % 600 == 0 { NSLog("Wake word: heard sound in %d%% of the last minute", Self.passed * 100 / 600); Self.passed = 0 }   // app.err
+        if loud {
+            if now >= hangUntil { preroll.forEach(feed) }
+            preroll = []; prerollFrames = 0; hangUntil = now + 2
+        }
+        if loud || now < hangUntil { Self.passed += 1; chunk.forEach(feed); return }
+        preroll += chunk; prerollFrames += chunk.reduce(0) { $0 + Int($1.frameLength) }
+        while prerollFrames > 12000, let first = preroll.first { prerollFrames -= Int(first.frameLength); preroll.removeFirst() }   // ~0.75 s at 16 kHz
     }
 }
 // JARVIS: a countdown next to the menu bar icon while a voice timer or focus session runs (or the stopwatch's time).

@@ -59,6 +59,11 @@ Upstream keeps shipping updates, and a weekly job merges them in. That only work
   - Memory saver (`perf.py`, `jarvisMemorySaver`, default off): wraps `start_ai` so the ~340 MB key-down Claude worker is
     skipped when macOS reports memory pressure (sysctl, ms) or always with the saver on ("turn on memory saver"); `run()`
     then starts one only when an AI is really needed (+~1 s). Measured: idle ~70 MB; local asks 0.06-0.09 s.
+  - Wake word saver (docs/jarvis-battery.md, `jarvisWakeSaver`, default on): Swift `JarvisPower` adds one entry to `wakeTick()`'s
+    wait list (screen locked / display asleep / on battery ≤ 20%, all from macOS events) so the wake mic closes; `JarvisWakeGate`
+    wraps the wake mic's `request.append` so only 100 ms windows ~6 dB louder than the room (+0.75 s lead-in, 2 s after) reach Apple's speech
+    model. Before: ~5% CPU in localspeechrecognition + ~4% in Atticus around the clock. Voice: "keep listening when locked" / "turn
+    on the wake word saver". `clipboardTick` returns before touching the pasteboard while clipboard history is off.
   - Hide when done (`jarvisHideWhenDone`, default on; Settings row above "Automatically minimize the box"): Swift
     `JarvisSafety.taskDone()` is one hook line at the top of `followUpSoon()` (both finish paths call it right before
     `hide`; upstream tests copy `hide()` and the finish code into harnesses, so don't hook those). Actions hide after 1.5 s,
